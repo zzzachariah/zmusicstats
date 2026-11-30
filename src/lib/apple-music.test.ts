@@ -31,6 +31,26 @@ test("backend authorization rejection is not mistaken for a connected account", 
   await assert.rejects(connectAppleMusic({ authorize: async () => "test-user-token" }), /CONNECTION_EXPIRED/);
 });
 
+test("cancelling Apple sign-in prevents a late SDK response from connecting the account", async t => {
+  let complete!: (token: string) => void;
+  const token = new Promise<string>(resolve => { complete = resolve; });
+  const controller = new AbortController();
+  const request = t.mock.method(globalThis, "fetch", async () => Response.json({ state: "connected" }));
+  const onAuthorized = t.mock.fn();
+  const pending = connectAppleMusic({ authorize: () => token }, onAuthorized, controller.signal);
+  controller.abort(); complete("late-user-token");
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.equal(request.mock.callCount(), 0);
+  assert.equal(onAuthorized.mock.callCount(), 0);
+});
+
+test("an already cancelled Apple action never opens a sign-in window", async () => {
+  const controller = new AbortController(); controller.abort();
+  let opened = false;
+  await assert.rejects(connectAppleMusic({ authorize: async () => { opened = true; return "fixture-token"; } }, undefined, controller.signal), { name: "AbortError" });
+  assert.equal(opened, false);
+});
+
 test("a stalled MusicKit configuration times out and can be prepared again", async t => {
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
   let configuring!: () => void;

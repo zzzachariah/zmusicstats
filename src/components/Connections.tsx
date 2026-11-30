@@ -7,6 +7,7 @@ import { PlatformIcon } from "./PlatformIcon";
 import { copy, type Language } from "../lib/i18n";
 import type { PlatformId } from "../lib/report";
 import { connectionErrorMessage, connectionResponseError } from "../lib/connection-errors";
+import { connectAppleMusic, prepareAppleMusic, type MusicKitInstance } from "../lib/apple-music";
 import { canOpenMobileAuth, readMobileAuth, mobileLaunchScheme, type MobileAuth } from "../lib/mobile-auth";
 import { IS_BROWSER_STORAGE, IS_UI_PREVIEW, UI_PREVIEW_LABEL, UI_PREVIEW_CONNECTION_REASON } from "../lib/runtime-mode";
 import "./connections.css";
@@ -55,8 +56,8 @@ function PreviewConnections({ language, onClose, open = true, embedded = false }
     <div className="connection-list">
       {(["netease", "qq", "apple"] as const).map(id => <div className="connection-card" key={id}>
         <div className={`platform-icon ${id}`} aria-hidden="true"><PlatformIcon platform={id} size={40} /></div>
-        <div className="connection-description"><strong>{t[id]}</strong><span className="connection-availability">{id === "apple" ? (language === "zh" ? "暂不支持" : "Not supported yet") : (language === "zh" ? "真实连接未启用" : "Real connections disabled")}</span></div>
-        <button type="button" className="small-button connection-control" disabled><Link2 size={16} aria-hidden="true" />{id === "apple" ? (language === "zh" ? "暂不支持" : "Unavailable") : (language === "zh" ? "预览模式" : "Preview only")}</button>
+        <div className="connection-description"><div className="connection-name"><strong>{t[id]}</strong>{id === "apple" && <span className="connection-beta">{language === "zh" ? "测试版" : "Beta"}</span>}</div><span className="connection-availability">{id === "apple" ? (language === "zh" ? "需要有效订阅" : "Active subscription required") : (language === "zh" ? "真实连接未启用" : "Real connections disabled")}</span></div>
+        <button type="button" className="small-button connection-control" disabled><Link2 size={16} aria-hidden="true" />{language === "zh" ? "预览模式" : "Preview only"}</button>
         <p className="connection-help">{UI_PREVIEW_CONNECTION_REASON[language]}</p>
       </div>)}
     </div>
@@ -78,6 +79,11 @@ function LiveConnections({
   const [providers, setProviders] = useState<Provider[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<PlatformId | null>(null);
+  const appleInstance = useRef<MusicKitInstance | null>(null);
+  const [applePreparation, setApplePreparation] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [appleRetry, setAppleRetry] = useState(0);
+  const [appleError, setAppleError] = useState<unknown>();
+  const [applePhase, setApplePhase] = useState<"authorizing" | "verifying" | null>(null);
   const [qr, setQr] = useState<QR | null>(null);
   const [mobileLayout, setMobileLayout] = useState(() => matchMedia("(max-width:600px),(hover:none),(pointer:coarse)").matches);
   const [showQrFallback, setShowQrFallback] = useState(false);
@@ -159,6 +165,26 @@ function LiveConnections({
     void refresh(controller.signal);
     return () => controller.abort();
   }, [open, refresh]);
+
+  const canPrepareApple = providers.some(provider => provider.id === "apple" && provider.configured && !provider.connected);
+  useEffect(() => {
+    if (!open || !canPrepareApple || appleInstance.current) return;
+    let disposed = false;
+    setApplePreparation("loading"); setAppleError(undefined);
+    void prepareAppleMusic().then(instance => {
+      if (disposed) return;
+      appleInstance.current = instance; setApplePreparation("ready");
+    }).catch(reason => {
+      if (!disposed) { setApplePreparation("error"); setAppleError(reason); }
+    });
+    return () => { disposed = true; };
+  }, [open, canPrepareApple, appleRetry]);
+
+  useEffect(() => {
+    if (open || busy !== "apple") return;
+    actionSequence.current++; actionController.current?.abort();
+    setBusy(null); setApplePhase(null);
+  }, [open, busy]);
 
   useEffect(() => {
     if (!IS_BROWSER_STORAGE || open || !qr || qr.state === "connected") return;
@@ -308,7 +334,7 @@ function LiveConnections({
   };
 
   const connect = async (provider: PlatformId) => {
-    if (provider === "apple") return;
+    if (provider === "apple" && !appleInstance.current) { setAppleRetry(value => value + 1); return; }
     const attempt = ++actionSequence.current;
     actionController.current?.abort();
     const controller = new AbortController();
@@ -316,6 +342,15 @@ function LiveConnections({
     setBusy(provider); setError(""); setQr(null);
     appLaunchQr.current = null; appLeftPage.current = false; clearTimeout(appLaunchTimer.current); setMobileStatus("idle"); setShowQrFallback(false);
     try {
+      if (provider === "apple") {
+        setApplePhase("authorizing");
+        // MusicKit is prepared in advance so authorize() stays inside this click gesture.
+        await connectAppleMusic(appleInstance.current!, () => {
+          if (mounted.current && !controller.signal.aborted && attempt === actionSequence.current) setApplePhase("verifying");
+        }, controller.signal);
+        await finishConnection(`apple:${attempt}`, provider, attempt, controller.signal);
+        return;
+      }
       const response = await apiFetch(`/api/auth/${provider}/qr`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", signal: controller.signal,
       });
@@ -335,8 +370,14 @@ function LiveConnections({
     } catch (error) {
       if (mounted.current && !controller.signal.aborted && attempt === actionSequence.current) setError(connectionErrorMessage(error,languageRef.current));
     } finally {
-      if (mounted.current && attempt === actionSequence.current) setBusy(null);
+      if (mounted.current && attempt === actionSequence.current) { setBusy(null); setApplePhase(null); }
     }
+  };
+
+  const cancelAppleAuthorization = () => {
+    actionSequence.current++; actionController.current?.abort();
+    setBusy(null); setApplePhase(null);
+    setError(connectionErrorMessage(new Error("APPLE_AUTH_CANCELLED"), language));
   };
 
   const disconnect = async (id: PlatformId) => {
@@ -388,23 +429,27 @@ function LiveConnections({
       <section id={`${tabId}-connections-panel`} role="tabpanel" aria-labelledby={`${tabId}-connections-tab`} hidden={tab !== "connections"}>
       {loading && <div className={`loading-state${providers.length ? " connection-refreshing" : ""}`} role="status"><LoaderCircle className="loading-spin" aria-hidden="true" />{t.loading}</div>}
       {providers.length > 0 && <div className="connection-list">
-        {providers.map(provider => <div className={`connection-card${provider.connected ? " is-connected" : ""}${provider.id === "apple" ? " is-unsupported" : ""}`} key={provider.id}>
+        {providers.map(provider => <div className={`connection-card${provider.connected ? " is-connected" : ""}${provider.id === "apple" ? " is-apple" : ""}`} key={provider.id}>
           <div className={`platform-icon ${provider.id}`} aria-hidden="true"><PlatformIcon platform={provider.id} size={40} /></div>
           <div className="connection-description">
-            <strong>{t[provider.id]}</strong>
+            <div className="connection-name"><strong>{t[provider.id]}</strong>{provider.id === "apple" && <span className="connection-beta">{language === "zh" ? "测试版" : "Beta"}</span>}</div>
+            {provider.id === "apple" && <span className="connection-availability" title={language === "zh" ? "需要有效的 Apple Music 订阅" : "An active Apple Music subscription is required"}>{language === "zh" ? "需要有效订阅" : "Subscription required"}</span>}
             {provider.connected ? <div className="connection-account">
               <span className="connection-nickname">{provider.account?.nickname?.trim() || (language === "zh" ? "账号已授权" : "Account authorized")}</span>
               <span className="connection-status"><Check size={12} aria-hidden="true" />{t.connected}</span>
-            </div> : <span className="connection-availability">{provider.id === "apple" ? (language === "zh" ? "暂不支持" : "Not supported yet") : provider.configured ? t.notConnected : t.unavailable}</span>}
+            </div> : provider.id !== "apple" && <span className="connection-availability">{provider.configured ? t.notConnected : t.unavailable}</span>}
           </div>
           {provider.connected ? <button className="quiet-button connection-control" disabled={!!busy || syncing} onClick={() => void disconnect(provider.id)} aria-label={`${t.disconnect} ${t[provider.id]}`}>{busy === provider.id ? <LoaderCircle size={15} className="loading-spin" aria-hidden="true" /> : null}{t.disconnect}</button>
-            : <button className="small-button connection-control" disabled={provider.id === "apple" || !provider.configured || !!busy || syncing} onClick={() => void connect(provider.id)}>
-              {busy === provider.id ? <LoaderCircle size={16} className="loading-spin" aria-hidden="true" /> : provider.id === "apple" ? <Link2 size={16} aria-hidden="true" /> : mobileLayout ? <ExternalLink size={16} aria-hidden="true" /> : <QrCode size={16} aria-hidden="true" />}
-              {provider.id === "apple" ? (language === "zh" ? "暂不支持" : "Unavailable") : mobileLayout ? (language === "zh" ? provider.id === "netease" ? "扫码连接" : "打开 App" : provider.id === "netease" ? "Use QR" : "Open app") : embedded && language === "en" ? "Connect" : t.connectButton}
+            : <button className="small-button connection-control" disabled={!provider.configured || !!busy || syncing || (provider.id === "apple" && applePreparation === "loading")} onClick={() => void connect(provider.id)}>
+              {busy === provider.id || (provider.id === "apple" && applePreparation === "loading") ? <LoaderCircle size={16} className="loading-spin" aria-hidden="true" /> : provider.id === "apple" ? <ExternalLink size={16} aria-hidden="true" /> : mobileLayout ? <ExternalLink size={16} aria-hidden="true" /> : <QrCode size={16} aria-hidden="true" />}
+              {provider.id === "apple" ? (language === "zh" ? applePreparation === "loading" ? "准备中" : applePreparation === "error" ? "重试" : "授权连接" : applePreparation === "loading" ? "Preparing" : applePreparation === "error" ? "Retry" : "Authorize") : mobileLayout ? (language === "zh" ? provider.id === "netease" ? "扫码连接" : "打开 App" : provider.id === "netease" ? "Use QR" : "Open app") : embedded && language === "en" ? "Connect" : t.connectButton}
             </button>}
-          {!provider.configured && provider.id !== "apple" && <p className="connection-help">{t.unavailableHelp}</p>}
+          {!provider.configured && <p className="connection-help">{provider.id === "apple" ? connectionErrorMessage(new Error("APPLE_NOT_CONFIGURED"), language) : t.unavailableHelp}</p>}
+          {provider.id === "apple" && !!appleError && <p className="connection-help inline-error" role="alert">{connectionErrorMessage(appleError, language)}</p>}
+          {provider.id === "apple" && provider.connected && <p className="connection-help apple-connection-scope">{language === "zh" ? "最近播放暂不计入月榜次数或时长。" : "Recent plays are not included in monthly counts or listening time."} <a href="/apple-music-debug" target="_blank" rel="noopener noreferrer">{language === "zh" ? "测试歌曲与年度 Replay ↗" : "Test tracks & annual Replay ↗"}</a></p>}
         </div>)}
       </div>}
+      {applePhase && <div className="apple-authorization-status" role="status" aria-live="polite"><LoaderCircle size={18} className="loading-spin" aria-hidden="true" /><p>{applePhase === "authorizing" ? (language === "zh" ? "请在 Apple 官方窗口登录并允许访问，完成后返回本页。若窗口未出现，请允许浏览器弹窗。" : "Sign in and allow access in Apple’s window, then return here. If no window appears, allow pop-ups in your browser.") : (language === "zh" ? "正在验证 Apple Music 授权…" : "Verifying Apple Music authorization…")}</p>{applePhase === "authorizing" && <button className="quiet-button" onClick={cancelAppleAuthorization}>{language === "zh" ? "取消等待" : "Cancel"}</button>}</div>}
       {qr && <div className={`qr-section${mobileLayout && qrActive ? " qr-section-mobile-app" : ""}`}>
         {qr.state === "connected" ? <div className={`qr-complete${embedded ? " qr-complete-setup" : ""}`} role="status"><Check size={embedded ? 20 : 42} aria-hidden="true" /><strong>{t[qr.provider]} · {t.connected}</strong>{syncing ? <span>{t.syncing}</span> : embedded && <span>{language === "zh" ? "还可以连接其他平台，准备好后点下方继续。" : "Connect another platform, or continue below when ready."}</span>}<button className="text-button" onClick={()=>setQr(null)}>{language === "zh" ? "返回平台列表" : "Back to platforms"}</button></div>
           : qr.state === "expired" ? <div className="qr-complete" role="status"><p>{t.qrExpired}</p><button className="button" disabled={!!busy || syncing} onClick={() => void connect(qr.provider)}><RefreshCw size={16} aria-hidden="true" />{t.retry}</button></div>

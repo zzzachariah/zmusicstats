@@ -83,3 +83,8 @@
   .app-shell.is-welcome > .welcome-demo { margin-block:4px; }
   .app-shell.is-welcome .welcome-footer { padding-block:8px max(8px,env(safe-area-inset-bottom)); }
 }
+@media(max-width:360px) {
+  .app-shell.is-welcome .connection-card.is-apple > .connection-control { width:76px; min-width:0; padding-inline:5px; gap:4px; font-size:10px; }
+  .app-shell.is-welcome .connection-card.is-apple .connection-name { gap:4px; }
+  .app-shell.is-welcome .connection-description .connection-beta { padding-inline:4px; font-size:9px; }
+}

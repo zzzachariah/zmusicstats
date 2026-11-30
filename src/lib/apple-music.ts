@@ -78,10 +78,13 @@ export function prepareAppleMusic(): Promise<MusicKitInstance> {
 export async function connectAppleMusic(
   instance: MusicKitInstance,
   onAuthorized?: () => void,
+  signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted();
   let authorized: string | undefined;
   try { authorized = await instance.authorize(); }
   catch (error) { throw appleAuthorizationError(error); }
+  signal?.throwIfAborted();
   const musicUserToken = authorized || instance.musicUserToken;
   if (!musicUserToken) throw new Error("APPLE_AUTH_CANCELLED");
   onAuthorized?.();
@@ -89,7 +92,7 @@ export async function connectAppleMusic(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ musicUserToken }),
-    signal: AbortSignal.timeout(45000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(45000)]) : AbortSignal.timeout(45000),
   });
   if (!response.ok) throw await connectionResponseError(response,"APPLE_AUTH_FAILED");
 }

@@ -67,8 +67,14 @@
 }
 .connections-content .platform-icon { display:flex; align-items:center; justify-content:center; }
 .connections-content .platform-icon > .music-platform-icon { width:100% !important; height:100% !important; max-width:100%; max-height:100%; }
-.connections-content .connection-card.is-unsupported { border-style:dashed; }
-.connections-content .is-unsupported .platform-icon { opacity:.6; }
+.connections-content .connection-name { display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; }
+.connections-content .connection-description .connection-beta { display:inline-flex; flex:none; margin:0; padding:1px 6px; border:1px solid #c7ab784a; border-radius:5px; color:#d6bd94; background:#c7ab780d; font-size:10px; line-height:1.5; white-space:nowrap; }
+.connections-content .apple-connection-scope { grid-column:1 / -1; margin:0; color:var(--muted); }
+.apple-connection-scope a { color:var(--sage); text-underline-offset:3px; }
+.apple-authorization-status { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin-top:16px; padding:12px; border:1px solid var(--line); border-radius:10px; }
+.apple-authorization-status > svg { flex:none; }
+.apple-authorization-status p { flex:1; min-width:140px; margin:0; font-size:13px; line-height:1.7; color:var(--muted); }
+.apple-authorization-status button { min-height:40px; }
 .connections-content .qr-complete-setup { display:flex; flex-wrap:wrap; align-items:center; justify-content:center; gap:8px; padding:4px 0; }
 .connections-content .qr-complete-setup > span { width:100%; font-size:12px; }
 .connections-content .qr-complete-setup > .text-button { min-height:36px; }
