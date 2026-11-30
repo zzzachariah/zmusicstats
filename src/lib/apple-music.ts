@@ -1,6 +1,6 @@
-import { connectionResponseError } from "./connection-errors";
+import { connectionResponseError } from "./connection-errors.ts";
 
-interface MusicKitInstance {
+export interface MusicKitInstance {
   authorize(): Promise<string | undefined>;
   musicUserToken?: string;
 }
@@ -22,7 +22,10 @@ let preparation: Promise<MusicKitInstance> | null = null;
 export function prepareAppleMusic(): Promise<MusicKitInstance> {
   if (preparation) return preparation;
   preparation = (async () => {
-    const response = await fetch("/api/auth/apple/config");
+    // The cloud API requires a same-origin session before returning MusicKit config.
+    const session = await fetch("/api/connections", { signal: AbortSignal.timeout(30000) });
+    if (!session.ok) throw await connectionResponseError(session, "CLOUD_SERVICE_UNAVAILABLE");
+    const response = await fetch("/api/auth/apple/config", { signal: AbortSignal.timeout(45000) });
     if (!response.ok) throw await connectionResponseError(response,"APPLE_NOT_CONFIGURED");
     const config = await response.json();
     if (typeof config.developerToken !== "string" || !config.developerToken)
@@ -65,16 +68,30 @@ export function prepareAppleMusic(): Promise<MusicKitInstance> {
   return preparation;
 }
 
+/** Do not await preparation here: authorize must run directly in the click gesture. */
 export async function connectAppleMusic(
   instance: MusicKitInstance,
+  onAuthorized?: () => void,
 ): Promise<void> {
-  const authorized = await instance.authorize();
+  let authorized: string | undefined;
+  try { authorized = await instance.authorize(); }
+  catch (error) { throw appleAuthorizationError(error); }
   const musicUserToken = authorized || instance.musicUserToken;
   if (!musicUserToken) throw new Error("APPLE_AUTH_CANCELLED");
+  onAuthorized?.();
   const response = await fetch("/api/auth/apple/token", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ musicUserToken }),
+    signal: AbortSignal.timeout(45000),
   });
   if (!response.ok) throw await connectionResponseError(response,"APPLE_AUTH_FAILED");
+}
+
+/** SDK errors may contain account or token details. Only expose our fixed error codes. */
+export function appleAuthorizationError(error: unknown): Error {
+  const code = error && typeof error === "object" && "name" in error ? String(error.name) : "";
+  if (["AUTHORIZATION_CANCELLED", "AUTHORIZATION_CANCELED", "AbortError"].includes(code)) return new Error("APPLE_AUTH_CANCELLED");
+  if (code === "NOT_SUPPORTED") return new Error("APPLE_BROWSER_UNSUPPORTED");
+  return new Error("APPLE_AUTH_FAILED");
 }
