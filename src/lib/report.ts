@@ -274,7 +274,7 @@ function trackIdentity(track: TrackInput, platform: PlatformId): string {
     : `${platform}:${track.id}`;
 }
 
-function normalizeTracks(source: PlatformInput): RankedTrack[] {
+export function normalizeTracks(source: PlatformInput): RankedTrack[] {
   const seen = new Set<string>();
   const recordings = new Set<string>();
   return source.tracks

@@ -4,6 +4,7 @@ import { calculateGenres, type Locale, type RankedTrack } from "../lib/report";
 import { PlatformIcon } from "./PlatformIcon";
 import { TimePerspective, listeningHours } from "./TimePerspective";
 import { resolveTrackListeningTime } from "../lib/listening-time";
+import { useRecordDisclosure, RECORD_CLOSE_MS } from "../lib/use-record-disclosure";
 import "./track-details.css";
 
 export interface TrackDetailsProps { track: RankedTrack; language: Locale }
@@ -45,7 +46,9 @@ export function TrackDetails({ track, language }: TrackDetailsProps) {
   const closing = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const ignoreNextFocus = useRef(false);
   const pointerActivation = useRef(false);
-  const [open, setOpen] = useState(false);
+  const disclosure = useRecordDisclosure<true>();
+  const open = disclosure.open;
+  const present = disclosure.value !== null;
   const [timeFace, setTimeFace] = useState(false);
   const [arming, setArming] = useState(false);
   const [position, setPosition] = useState<Position | null>(null);
@@ -61,10 +64,11 @@ export function TrackDetails({ track, language }: TrackDetailsProps) {
   const clearTimers = () => { clearTimeout(opening.current); clearTimeout(closing.current); };
   const show = () => {
     clearTimers(); setArming(false);
-    if (!open) { setPosition(null); setOpen(true); }
+    if (!present) setPosition(null);
+    disclosure.show(true);
   };
   const hide = (returnFocus = false) => {
-    clearTimers(); setArming(false); setOpen(false); setTimeFace(false);
+    clearTimers(); setArming(false); disclosure.hide();
     if (returnFocus && trigger.current && document.activeElement !== trigger.current) {
       ignoreNextFocus.current = true;
       trigger.current.focus({ preventScroll: true });
@@ -75,14 +79,14 @@ export function TrackDetails({ track, language }: TrackDetailsProps) {
     if (open) return;
     setArming(true);
     // The intent delay also applies with reduced motion; it prevents accidental opens.
-    opening.current = setTimeout(() => { setPosition(null); setOpen(true); setArming(false); }, 600);
+    opening.current = setTimeout(() => { if (!present) setPosition(null); disclosure.show(true); setArming(false); }, 600);
   };
   const endHover = () => {
     clearTimeout(opening.current); setArming(false);
     clearTimeout(closing.current);
     const focused = document.activeElement;
     if (focused && (trigger.current?.contains(focused) || panel.current?.contains(focused))) return;
-    closing.current = setTimeout(() => setOpen(false), 190);
+    closing.current = setTimeout(() => hide(), 190);
   };
   const leaveFocus = (next: EventTarget | null) => {
     if (next instanceof Node && (trigger.current?.contains(next) || panel.current?.contains(next))) return;
@@ -110,8 +114,9 @@ export function TrackDetails({ track, language }: TrackDetailsProps) {
     return () => { document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", keyboard); };
   }, [open]);
 
+  useEffect(() => { if (!present) setTimeFace(false); }, [present]);
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!present) return;
     let frame = 0;
     const place = () => {
       if (!trigger.current || !panel.current) return;
@@ -119,8 +124,8 @@ export function TrackDetails({ track, language }: TrackDetailsProps) {
       const viewport = window.visualViewport;
       const width = viewport?.width ?? window.innerWidth, height = viewport?.height ?? window.innerHeight;
       const originX = viewport?.offsetLeft ?? 0, originY = viewport?.offsetTop ?? 0;
-      if (anchor.bottom < originY || anchor.top > originY + height || anchor.right < originX || anchor.left > originX + width) { setOpen(false); return; }
-      const diameter = Math.max(80, Math.min(300, width - 24, height - 64));
+      if (anchor.bottom < originY || anchor.top > originY + height || anchor.right < originX || anchor.left > originX + width) { hide(); return; }
+      const diameter = Math.max(80, Math.min(276, width - 24, height - 64));
       const anchorX = anchor.left + anchor.width / 2, anchorY = anchor.top + anchor.height / 2;
       const left = Math.max(originX + 12, Math.min(anchorX - diameter / 2, originX + width - diameter - 12));
       const top = Math.max(originY + 52, Math.min(anchorY - diameter / 2, originY + height - diameter - 12));
@@ -144,10 +149,11 @@ export function TrackDetails({ track, language }: TrackDetailsProps) {
       window.visualViewport?.removeEventListener("resize", schedule);
       window.visualViewport?.removeEventListener("scroll", schedule);
     };
-  }, [open]);
+  }, [present]);
 
   const definition = zh ? "最早与最近上榜，仅指已取得月榜中的出现月份，不代表首次或最后一次播放。各平台次数保留原统计口径。" : "Earliest and latest mean appearances in retrieved monthly rankings, not your first or last play. Source counts retain their original definitions.";
   const style = { left: position?.left ?? 0, top: position?.top ?? 0, width: position?.diameter ?? 300, height: position?.diameter ?? 300,
+    "--record-close-duration": `${RECORD_CLOSE_MS}ms`, "--record-rest-scale": .12,
     "--radial-scale": (position?.diameter ?? 300) / 300,
     "--radial-origin-x": `${position?.originX ?? 150}px`, "--radial-origin-y": `${position?.originY ?? 150}px`,
     "--radial-reveal-radius": `${position?.revealRadius ?? 150}px`, visibility: position ? "visible" : "hidden" } as CSSProperties;
@@ -168,9 +174,9 @@ export function TrackDetails({ track, language }: TrackDetailsProps) {
       onKeyDown={(event) => { if (event.key === "ArrowDown") { event.preventDefault(); show(); requestAnimationFrame(() => panel.current?.focus()); } }}>
       <VinylIcon />
     </button>
-    {open && typeof document !== "undefined" ? createPortal(
-      <div ref={panel} id={id} role="dialog" aria-modal="false" aria-labelledby={`${id}-title`} aria-describedby={`${id}-definition`} tabIndex={-1}
-        className={`track-details-popover${position ? " is-positioned" : ""}`} lang={zh ? "zh-CN" : "en"} style={style}
+    {present && typeof document !== "undefined" ? createPortal(
+      <div ref={panel} id={id} role="dialog" aria-modal="false" aria-labelledby={`${id}-title`} aria-describedby={`${id}-definition`} tabIndex={-1} inert={disclosure.closing}
+        className={`track-details-popover${position ? " is-positioned" : ""}${disclosure.closing ? " is-closing" : ""}`} lang={zh ? "zh-CN" : "en"} style={style}
         onPointerEnter={(event) => { if (event.pointerType !== "touch") clearTimeout(closing.current); }}
         onPointerLeave={(event) => { if (event.pointerType !== "touch") endHover(); }}
         onFocus={() => clearTimeout(closing.current)} onBlur={(event) => leaveFocus(event.relatedTarget)}>

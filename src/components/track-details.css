@@ -13,7 +13,18 @@
 .track-details-surface::after { content: ""; position: absolute; inset: 16px; border: 1px dotted #b9bc931d; border-radius: 50%; pointer-events: none; }
 .track-details-popover:focus { outline: none; }
 .track-details-popover:focus-visible { outline: 2px solid #d5b47c; outline-offset: 2px; }
-.track-details-popover.is-positioned .track-details-surface { animation: track-details-unfold 290ms cubic-bezier(.18,.72,.22,1) both; }
+@property --record-sweep { syntax: "<angle>"; inherits: false; initial-value: 360deg; }
+.track-details-popover.is-positioned .track-details-surface {
+  transform-origin: var(--radial-origin-x) var(--radial-origin-y);
+  mask-image: conic-gradient(from 0deg, #000 0deg var(--record-sweep), transparent var(--record-sweep) 360deg);
+  animation: track-details-unfold 380ms cubic-bezier(.2,.65,.3,1) both;
+}
+.track-details-popover.is-closing { pointer-events: none; }
+.track-details-popover.is-positioned.is-closing .track-details-surface {
+  animation: track-details-refold var(--record-close-duration,420ms) cubic-bezier(.4,0,.6,1) both;
+}
+.track-details-popover.is-positioned.is-closing .radial-reveal { animation: none; opacity: 1; }
+.track-details-popover.is-closing .track-details-close { opacity: 0; transition: opacity 120ms; }
 .track-details-platter { position: absolute; inset: 7px; border-radius: 50%; pointer-events: none; background: repeating-radial-gradient(circle at center, transparent 0 3px, #c9d0ab0b 3.5px 4px), conic-gradient(from 28deg, transparent 0deg, #e2d6ad26 24deg, transparent 50deg 180deg, #e2d6ad14 207deg, transparent 232deg 360deg); }
 .track-details-platter::before { content: ""; position: absolute; inset: 2px; border: 2px solid transparent; border-top-color: #bca3729c; border-radius: 50%; transform: rotate(-32deg); }
 .track-details-platter::after { content: ""; position: absolute; top: 9px; left: calc(50% - 2px); width: 4px; height: 4px; border-radius: 50%; background: #d2b27a; box-shadow: 0 0 5px #d2b27a40; }
@@ -56,7 +67,8 @@
 .track-details-popover.is-positioned .track-details-radial-genres { animation-delay: 290ms; }
 .track-details-popover.is-positioned .track-details-radial-months { animation-delay: 350ms; }
 .track-details-popover.is-positioned .track-details-platforms { animation-delay: 410ms; }
-@keyframes track-details-unfold { from { clip-path: circle(0 at var(--radial-origin-x) var(--radial-origin-y)); } to { clip-path: circle(var(--radial-reveal-radius) at var(--radial-origin-x) var(--radial-origin-y)); } }
+@keyframes track-details-unfold { from { --record-sweep: 0deg; transform: scale(var(--record-rest-scale,.25)); } to { --record-sweep: 360deg; transform: scale(1); } }
+@keyframes track-details-refold { from { --record-sweep: 360deg; transform: scale(1); } to { --record-sweep: 0deg; transform: scale(var(--record-rest-scale,.25)); } }
 @keyframes track-details-information { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes track-details-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 @media (hover: none), (pointer: coarse), (max-width: 600px) {
@@ -92,3 +104,8 @@
 .track-details-time-face .time-perspective-actions { justify-content: center; }
 .track-details-time-face .time-perspective-compact-note { text-align: center; font-size: 8px; padding-inline: 12px; }
 @media(prefers-reduced-motion:reduce) { .track-details-time-face { animation: none; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .track-details-popover.is-positioned .track-details-surface,
+  .track-details-popover.is-positioned.is-closing .track-details-surface { animation: none; mask-image: none; transform: none; }
+}

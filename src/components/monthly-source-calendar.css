@@ -31,26 +31,23 @@
 .source-calendar-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .source-calendar-legend i { display: inline-block; width: 14px; height: 2px; border-radius: 2px; }
 .source-calendar-note { max-width: 850px; margin: 12px auto 0; text-align: center; color: var(--muted); font-size: 10px; line-height: 1.7; }
-.month-source-popover .track-details-close { right: 8px; top: -44px; width: 40px; height: 40px; }
-.month-source-stage { position: relative; z-index: 1; width: 360px; height: 360px; margin: -1px; transform: scale(var(--month-source-scale,1)); transform-origin: 0 0; }
-.month-source-center { position: absolute; top: 127px; left: 127px; display: flex; flex-direction: column; justify-content: center; width: 106px; height: 106px; box-sizing: border-box; border: 1px solid #c4b58a40; border-radius: 50%; background: #20271fe8; box-shadow: inset 0 0 0 5px #c4b58a05; padding: 10px 5px; }
-.month-source-center h3 { margin: 0; color: #e4d7bd; font-size: 11px; font-weight: 400; line-height: 1.5; }
-.month-source-center > strong { margin-top: 2px; color: #eee8dc; font: 400 30px/1.1 "Instrument Serif",Georgia,serif; font-variant-numeric: tabular-nums; }
-.month-source-center > small { margin-top: 4px; color: #b5bda9; font-size: 10px; line-height: 1.3; }
-.month-source-orbit { position: absolute; top: 28px; left: 119px; width: 122px; text-align: center; }
-.month-source-platform { display: flex; flex-direction: column; align-items: center; gap: 5px; color: #d8dccd; font-size: 12px; line-height: 1.4; }
-.month-source-orbit > strong { display: block; margin-top: 3px; color: var(--source-ink); font: 400 24px/1.15 "Instrument Serif",Georgia,serif; font-variant-numeric: tabular-nums; }
-.month-source-orbit > strong small { margin-left: 4px; color: #c2c8b6; font: 10px/1.4 "Manrope Variable","Noto Sans SC Variable",sans-serif; }
-.month-source-share { display: block; margin-top: 3px; color: #b5bea9; font-size: 12px; line-height: 1.4; font-variant-numeric: tabular-nums; }
-.month-source-share small { font-size: 9px; }
-.has-2-sources .source-0 { top: 128px; left: 6px; width: 116px; }
-.has-2-sources .source-1 { top: 128px; left: 238px; width: 116px; }
-.has-3-sources .source-1 { top: 206px; left: 17px; width: 120px; }
-.has-3-sources .source-2 { top: 206px; left: 223px; width: 120px; }
-.month-source-definition { position: absolute; top: 307px; left: 67px; width: 226px; margin: 0; color: #adb59f; font-size: 10px; line-height: 1.5; }
-.month-source-definition > small { display: block; color: #d5bf98; font-size: 10px; }
-.month-source-popover.is-positioned .month-source-center { animation-delay: 100ms; }
-.month-source-popover.is-positioned .month-source-definition { animation-delay: 490ms; }
+.month-source-popover .track-details-close { right: -9px; top: -24px; width: 30px; height: 30px; }
+.month-source-popover .track-details-surface { background: #1b241cf5; border-color: #9b9c7948; box-shadow: 0 8px 24px #05080544; }
+.month-source-popover .track-details-platter { opacity: .3; }
+.month-source-stage { position: relative; z-index: 1; width: 196px; height: 196px; margin: -1px; transform: scale(var(--month-source-scale,1)); transform-origin: 0 0; }
+.month-source-center { position: absolute; top: 65px; left: 65px; display: grid; place-items: center; width: 66px; height: 66px; }
+.month-source-center > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.month-source-center .source-month-number { font-size: 26px; }
+.month-source-orbit { position: absolute; top: 19px; left: 45px; width: 106px; text-align: center; }
+.month-source-share { display: flex; justify-content: center; align-items: center; gap: 5px; min-height: 20px; }
+.month-source-share > strong { color: #ede8db; font: 500 13px/1.3 "Manrope Variable","Noto Sans SC Variable",sans-serif; font-variant-numeric: tabular-nums; }
+.month-source-time { display: block; margin-top: 2px; color: #c0c7b5; font: 11px/1.4 "Manrope Variable","Noto Sans SC Variable",sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.has-2-sources .source-1 { top: 144px; }
+.has-3-sources .source-1 { top: 130px; left: 11px; width: 83px; }
+.has-3-sources .source-2 { top: 130px; left: 102px; width: 83px; }
+.month-source-popover.is-positioned .radial-reveal { animation-delay: 90ms; }
+.month-source-popover.is-positioned .source-1 { animation-delay: 170ms; }
+.month-source-popover.is-positioned .source-2 { animation-delay: 230ms; }
 @media (max-width: 1100px) {
   .source-calendar-grid { gap: 10px; }
   .source-calendar-cell { grid-template-columns: 64px minmax(0,1fr); column-gap: 8px; padding-inline: 8px; }

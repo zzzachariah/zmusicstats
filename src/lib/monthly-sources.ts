@@ -1,4 +1,5 @@
-import { PLATFORM_META, samePeriod, validPeriod, type PlatformId, type PlatformInput, type ReportInput, type ReportPeriod } from "./report.ts";
+import { PLATFORM_META, normalizeTracks, samePeriod, validPeriod, type PlatformId, type PlatformInput, type ReportInput, type ReportPeriod } from "./report.ts";
+import { resolvePlatformListeningTime, type ListeningTime } from "./listening-time.ts";
 
 export type MonthlySourceStatus = "available" | "partial" | "empty" | "unavailable" | "unread" | "unconfirmed" | "failed" | "unselected";
 export interface MonthlySourceIssue { month: string; provider?: PlatformId | string; code: string }
@@ -8,6 +9,7 @@ export interface MonthlySource {
   count: number | null;
   percentage: number | null;
   status: MonthlySourceStatus;
+  time: ListeningTime | null;
 }
 export interface SourceMonth {
   month: string;
@@ -47,7 +49,7 @@ export function monthlyTrackSources(inputs: readonly ReportInput[], selectedMont
   const months:SourceMonth[]=years.flatMap(year=>Array.from({length:12},(_,index)=>{
     const month=`${year}-${String(index+1).padStart(2,"0")}`,isSelected=selected.has(month),input=snapshots.get(month);
     const sources:MonthlySource[]=platforms.map(id=>{
-      const base={id,color:PLATFORM_META[id].color,count:null,percentage:null};
+      const base: Omit<MonthlySource, "status">={id,color:PLATFORM_META[id].color,count:null,percentage:null,time:null};
       if(!isSelected)return {...base,status:"unselected"};
       const sourceIssues=issues.filter(issue=>issue.month===month&&(!issue.provider||issue.provider===id));
       const unavailable=sourceIssues.some(issue=>["PERIOD_UNAVAILABLE","MONTH_NOT_READY","FUTURE_MONTH"].includes(issue.code));
@@ -55,6 +57,14 @@ export function monthlyTrackSources(inputs: readonly ReportInput[], selectedMont
       const candidates=input?.platforms.filter(platform=>platform.id===id)??[];
       if(candidates.length>1)return {...base,status:"failed"};
       const source=candidates[0];
+      if (source && input && samePeriod(source.period, input.period)) {
+        base.time = resolvePlatformListeningTime({
+          durationAvailable: source.durationKind === "actual-total" && source.coverageComplete,
+          listenSeconds: source.listenSeconds,
+          tracks: normalizeTracks(source),
+          rankingMatchesPeriod: samePeriod(source.rankingPeriod, input.period),
+        });
+      }
       const confirmed=source&&input&&samePeriod(source.period,input.period)&&samePeriod(source.rankingPeriod,input.period);
       if(confirmed){
         const count=sampleCount(source);

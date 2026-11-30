@@ -96,3 +96,31 @@ test("invalid selections and reports spanning multiple months cannot manufacture
  assert.deepEqual(result.years,["2026"]);assert.equal(find(result,"2026-09").total,null);
  assert.equal(result.months.filter(month=>month.selected).length,1);
 });
+
+test("monthly time prefers the verified total and keeps an estimated deduplicated sample separate",()=>{
+ const input=snapshot("2026-10",{netease:[track("n",{durationSeconds:180})],qq:[track("q",{count:10,durationSeconds:180}),track("q",{count:10,durationSeconds:180})]});
+ input.platforms[0].listenSeconds=7200;
+ input.platforms[1].listenSeconds=null;input.platforms[1].durationKind="unknown";
+ const item=find(monthlyTrackSources([input],["2026-10"]),"2026-10");
+ assert.equal(item.sources[0].time?.seconds,7200);assert.equal(item.sources[0].time?.scope,"platform");
+ assert.equal(item.sources[1].time?.seconds,1800);assert.equal(item.sources[1].time?.kind,"estimated");assert.equal(item.sources[1].time?.scope,"platform-sample");
+});
+
+test("monthly time never multiplies scores or borrows undated or other-month data",()=>{
+ const input=snapshot("2026-10",{netease:[track("n",{count:10,durationSeconds:180})],qq:[track("q",{durationSeconds:180})],apple:[track("a",{durationSeconds:180})]});
+ for(const source of input.platforms){source.listenSeconds=null;source.durationKind="unknown";}
+ input.platforms[0].countKind="score";
+ input.platforms[1].rankingPeriod=null;
+ input.platforms[2].period={...input.period,start:"2026-09-01",end:"2026-09-30"};
+ const sources=find(monthlyTrackSources([input],["2026-10"]),"2026-10").sources;
+ assert.equal(sources[0].time?.seconds,null);assert.equal(sources[1].time?.seconds,null);assert.equal(sources[2].time,null);
+});
+
+test("a verified zero duration stays zero and absent duration stays unknown",()=>{
+ const input=snapshot("2026-10",{netease:[],qq:[track("q")]});
+ input.platforms[0].listenSeconds=0;
+ input.platforms[1].durationKind="daily-average";
+ const sources=find(monthlyTrackSources([input],["2026-10"]),"2026-10").sources;
+ assert.equal(sources[0].time?.seconds,0);assert.equal(sources[0].time?.kind,"actual");
+ assert.equal(sources[1].time?.seconds,null);
+});
