@@ -84,8 +84,6 @@ export function TrackDetails({ track, language }: TrackDetailsProps) {
   const endHover = () => {
     clearTimeout(opening.current); setArming(false);
     clearTimeout(closing.current);
-    const focused = document.activeElement;
-    if (focused && (trigger.current?.contains(focused) || panel.current?.contains(focused))) return;
     closing.current = setTimeout(() => hide(), 190);
   };
   const leaveFocus = (next: EventTarget | null) => {

@@ -88,8 +88,6 @@ export function MonthlySourceCalendar({ inputs, selectedMonths, issues, language
   };
   const endHover = () => {
     clearTimers(); setArming(null);
-    const focused = document.activeElement;
-    if (focused && (panel.current?.contains(focused) || (openMonth && triggers.current.get(openMonth)?.contains(focused)))) return;
     closing.current = setTimeout(() => close(), 190);
   };
   const leaveFocus = (next: EventTarget | null) => {
