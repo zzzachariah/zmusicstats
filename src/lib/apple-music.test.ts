@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appleAuthorizationError, connectAppleMusic } from "./apple-music.ts";
+import { appleAuthorizationError, connectAppleMusic, prepareAppleMusic } from "./apple-music.ts";
 
 test("Apple authorization starts synchronously in the user gesture, then validates the token", async t => {
   const calls: string[] = [];
@@ -29,4 +29,22 @@ test("Apple SDK failures never surface raw account details or tokens", async () 
 test("backend authorization rejection is not mistaken for a connected account", async t => {
   t.mock.method(globalThis, "fetch", async () => Response.json({ error: { code: "CONNECTION_EXPIRED" } }, { status: 401 }));
   await assert.rejects(connectAppleMusic({ authorize: async () => "test-user-token" }), /CONNECTION_EXPIRED/);
+});
+
+test("a stalled MusicKit configuration times out and can be prepared again", async t => {
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
+  let configuring!: () => void;
+  const started = new Promise<void>(resolve => { configuring = resolve; });
+  const instance = { authorize: async () => "fixture-token" };
+  const sdk = { configure: () => { configuring(); return new Promise<typeof instance>(() => {}); } };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { MusicKit: sdk } });
+  t.after(() => { if (previousWindow) Object.defineProperty(globalThis, "window", previousWindow); else Reflect.deleteProperty(globalThis, "window"); });
+  t.mock.method(globalThis, "fetch", async (url: string | URL | Request) => Response.json(String(url).endsWith("config") ? { developerToken: "fixture-developer-token" } : { providers: [] }));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = prepareAppleMusic();
+  await started;
+  t.mock.timers.tick(20001);
+  await assert.rejects(pending, /APPLE_SDK_TIMEOUT/);
+  sdk.configure = async () => instance;
+  assert.equal(await prepareAppleMusic(), instance);
 });

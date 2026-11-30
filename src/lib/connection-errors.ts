@@ -26,6 +26,7 @@ const messages: Record<string, [string,string]> = {
   APPLE_NOT_READY: ["Apple Music 登录组件还没准备好，请稍后重试。", "Apple Music sign-in is still preparing. Please retry shortly."],
   APPLE_NOT_CONFIGURED: ["Apple Music 授权服务尚未就绪，请稍后重试。", "The Apple Music authorization service is not ready. Please retry shortly."],
   APPLE_CONFIG_INVALID: ["Apple 未通过开发者配置验证，请重试；若持续失败，需要检查密钥和网站域名。", "Apple rejected the developer configuration. Retry; if it persists, check the key and website origins."],
+  APPLE_ACCESS_DENIED: ["Apple 未允许读取音乐资料。请确认 Apple Music 订阅有效，并已允许本站访问，然后重新授权。", "Apple denied access to music data. Check that your Apple Music subscription is active and access is allowed, then authorize again."],
   APPLE_BROWSER_UNSUPPORTED: ["当前浏览器无法打开 Apple 授权，请用 Safari 或 Chrome 再试。", "This browser cannot open Apple authorization. Try Safari or Chrome."],
   APPLE_AUTH_INVALID_RESPONSE: ["Apple 返回的账号资料不完整，尚未保存连接，请重新授权。", "Apple returned incomplete account data. The connection was not saved; authorize again."],
   APPLE_REPORT_INVALID: ["Apple 未返回可读取的歌曲结果，请重新读取或检查账号授权。", "Apple did not return a readable track result. Retry or check account authorization."],

@@ -57,10 +57,16 @@ export function prepareAppleMusic(): Promise<MusicKitInstance> {
         document.head.appendChild(script);
       });
     if (!window.MusicKit) throw new Error("APPLE_SDK_FAILED");
-    return await window.MusicKit.configure({
+    const configured = Promise.resolve(window.MusicKit.configure({
       developerToken: config.developerToken,
       app: { name: "zmusicstats", build: "0.1.0" },
-    });
+    }));
+    let configureTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([configured, new Promise<never>((_, reject) => {
+        configureTimer = setTimeout(() => reject(new Error("APPLE_SDK_TIMEOUT")), 20000);
+      })]);
+    } finally { clearTimeout(configureTimer); }
   })().catch((error) => {
     preparation = null;
     throw error;

@@ -148,3 +148,33 @@ test('cloud PEM credentials sign an origin-bound token without a private key fil
   assert.equal(verify('sha256', Buffer.from(decoded.input), { key: publicKey, dsaEncoding: 'ieee-p1363' }, decoded.signature), true);
   assert.ok(!token.includes('PRIVATE KEY'));
 });
+
+test("Apple user access failures are distinct from invalid developer configuration", async t => {
+  const { config } = fixture(t);
+  const unavailable = createAdapters(config, async () => new Response("", { status: 403 }));
+  await assert.rejects(unavailable.connectApple("fixture-user-token"), { status: 403, code: "APPLE_ACCESS_DENIED" });
+  await assert.rejects(unavailable.appleConfig(), { status: 503, code: "APPLE_CONFIG_INVALID" });
+  const invalidDeveloper = createAdapters(config, async () => new Response("", { status: 401 }));
+  await assert.rejects(invalidDeveloper.connectApple("fixture-user-token"), { status: 503, code: "APPLE_CONFIG_INVALID" });
+});
+
+test("an authorized Apple response keeps track lengths and recent history out of monthly listening totals", async t => {
+  const { config } = fixture(t);
+  const adapters = createAdapters(config, async (url, options) => {
+    assert.equal(options.headers["Music-User-Token"], "fixture-user-token");
+    if (url.pathname === "/v1/me/storefront") return Response.json({ data: [{ id: "cn", type: "storefronts" }] });
+    assert.equal(url.pathname, "/v1/me/recent/played/tracks");
+    return Response.json({ data: [{ id: "fixture-song", type: "songs", attributes: {
+      name: "Example song", artistName: "Example artist", albumName: "Example album", durationInMillis: 180000,
+      genreNames: ["Music", "Pop"], artwork: { url: "https://is1-ssl.mzstatic.com/image/{w}x{h}.jpg" },
+    } }] });
+  });
+  const connected = await adapters.connectApple("fixture-user-token");
+  const { platform, issues } = await adapters.report("apple", connected.credential, "2026-10");
+  assert.equal(platform.tracks[0].durationSeconds, 180);
+  assert.deepEqual(platform.tracks[0].genres, ["Pop"]);
+  assert.equal(platform.tracks[0].count, null);
+  assert.equal(platform.listenSeconds, null);
+  assert.equal(platform.rankingPeriod, null);
+  assert.ok(issues.some(issue => issue.code === "APPLE_RECENT_NOT_PERIOD"));
+});

@@ -275,6 +275,13 @@ export function createAdapters(config, fetchImpl = fetch) {
         "暂时无法连接音乐平台，请稍后重试。",
       );
     }
+    // Apple distinguishes a rejected developer token from insufficient user access.
+    // A 403 does not prove that the subscription is missing: consent can also be absent.
+    if (base === appleBase && [401, 403].includes(response.status)) {
+      if (response.status === 401 || !headers["Music-User-Token"])
+        throw new ApiError(503, "APPLE_CONFIG_INVALID", "Apple Music 开发者配置未通过验证。");
+      throw new ApiError(403, "APPLE_ACCESS_DENIED", "Apple 未允许读取音乐资料，请确认订阅有效并已允许访问，然后重新授权。");
+    }
     if (response.status === 401 || response.status === 403)
       throw new ApiError(
         401,

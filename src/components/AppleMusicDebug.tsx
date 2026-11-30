@@ -120,7 +120,7 @@ export default function AppleMusicDebug() {
         {connected && !active && <button className="quiet-button" onClick={() => void authorize()}>{zh ? "重新验证授权" : "Verify authorization again"}</button>}
         {connected && <button className="button" disabled={active} onClick={() => void readReplay()}>{zh ? "读取年度 Replay" : "Read annual Replay"}</button>}
       </div>
-      {stage === "authorizing" && <p className="apple-debug-note">{zh ? "如果没有看到登录窗口，请检查浏览器是否拦截了弹窗。" : "If no sign-in window appears, check whether the browser blocked pop-ups."}</p>}
+      {stage === "authorizing" && <p className="apple-debug-note">{zh ? "如果没有看到登录窗口，请检查浏览器是否拦截了弹窗。" : "If no sign-in window appears, check whether the browser blocked pop-ups."} <button className="quiet-button" onClick={() => window.location.reload()}>{zh ? "退出等待，重新开始" : "Stop waiting and start again"}</button></p>}
       <p className="apple-debug-note">{zh ? "当前测试读取最近播放的歌曲、封面、曲风和单曲时长。这个接口不提供每月播放次数或累计听歌时长；不会把单曲长度当成你的收听时间。" : "This test reads recently played tracks, artwork, genres, and track lengths. This endpoint does not provide monthly play counts or total listening time. Track length is not listening time."}</p>
     </section>
     {!!replayError && <p role="alert">{connectionErrorMessage(replayError, language)}</p>}
