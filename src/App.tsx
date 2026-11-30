@@ -1,4 +1,8 @@
 import { apiFetch, savedBrowserReports, clearLocalReports } from "./lib/browser-api";
+import { runImportQueue } from "./lib/import-queue";
+import { useImportNotification } from "./lib/use-import-notification";
+import { reportImportStage } from "./lib/import-notifications";
+import { ImportNotice } from "./components/ImportNotice";
 import { restoredConnectionEntry } from "./lib/connection-entry";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
@@ -316,10 +320,13 @@ export default function App() {
     setMetadataProgress({done:alreadyComplete,total,state:"loading"});
     void (async () => {
       let incomplete = false;
+      let lookupFailed = false;
       let completedLookup = alreadyComplete;
-      for (let start=0; start<queue.length; start+=6) {
+      // The gateway accepts 20 tracks. Twelve amortizes the per-request quota while
+      // keeping the server's 3 workers / 16-second budget unchanged.
+      const batches = Array.from({length:Math.ceil(queue.length/12)}, (_,index)=>queue.slice(index*12,index*12+12));
+      await runImportQueue(batches, async batch => {
         if(cancelled)return;
-        const batch=queue.slice(start,start+6);
         try {
           const load=async(requested=batch)=>{
             const fetchBatch=()=>apiFetch("/api/metadata",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({tracks:requested}),signal:AbortSignal.any([controller.signal,AbortSignal.timeout(25000)])});
@@ -340,15 +347,20 @@ export default function App() {
             const pending=batch.filter(track=>!data.items.some((item:{provider:PlatformId;id:string;complete?:boolean})=>item.provider===track.provider&&item.id===track.id&&item.complete!==false));
             if(!pending.length)break;
             await pause(1000);if(cancelled)return;
-            try {
-              const next=await load(pending);if(cancelled)return;
-              if(!next.ok)break;
-              const nextData=await next.json();if(cancelled)return;
-              if(!Array.isArray(nextData.items))break;
-              const refreshed=new Map(data.items.map((item:{provider:PlatformId;id:string})=>[`${item.provider}:${item.id}`,item]));
-              for(const item of nextData.items)if(pending.some(track=>track.provider===item.provider&&track.id===item.id))refreshed.set(`${item.provider}:${item.id}`,item);
-              data.items=[...refreshed.values()];
-            } catch {if(cancelled)return;break;}
+            // Slow providers may exhaust the budget. Retry smaller chunks within
+            // this worker, never spawning extra concurrent requests or dropping rows.
+            for(let offset=0;offset<pending.length;offset+=6){
+              const retryBatch=pending.slice(offset,offset+6);
+              try {
+                const next=await load(retryBatch);if(cancelled)return;
+                if(!next.ok)break;
+                const nextData=await next.json();if(cancelled)return;
+                if(!Array.isArray(nextData.items))break;
+                const refreshed=new Map(data.items.map((item:{provider:PlatformId;id:string})=>[`${item.provider}:${item.id}`,item]));
+                for(const item of nextData.items)if(retryBatch.some(track=>track.provider===item.provider&&track.id===item.id))refreshed.set(`${item.provider}:${item.id}`,item);
+                data.items=[...refreshed.values()];
+              } catch {if(cancelled)return;break;}
+            }
           }
           const entries=new Map<string,{provider:PlatformId;id:string;artworkUrl?:string;genres?:string[];genreSource?:string;durationSeconds?:number;complete?:boolean}>(data.items.filter((item:{provider:PlatformId;id:string})=>batch.some(track=>track.provider===item.provider&&track.id===item.id)).map((item:{provider:PlatformId;id:string})=>[`${item.provider}:${item.id}`,item]));
           for(const [key,value] of entries)metadataCache.current.set(key,value);
@@ -357,10 +369,12 @@ export default function App() {
             const meta=entries.get(`${platform.id}:${track.id}`);if(!meta)return track;
             return {...track,genreLookupComplete:meta.complete===true,...(meta.artworkUrl?{artworkUrl:meta.artworkUrl}:{}),...(meta.durationSeconds?{durationSeconds:meta.durationSeconds}:{}),...(Array.isArray(meta.genres)&&meta.genres.length?{genres:meta.genres,genreSource:meta.genreSource}: {})};
           })}))}));
-          setMetadataProgress({done:completedLookup,total,state:start+batch.length>=queue.length?(incomplete?"error":"done"):"loading"});
-          if(start+batch.length>=queue.length&&!incomplete)setReportReady(true);
-        } catch { if(!cancelled)setMetadataProgress({done:completedLookup,total,state:"error"}); return; }
-      }
+          setMetadataProgress({done:completedLookup,total,state:"loading"});
+        } catch { lookupFailed=true; }
+      }, ()=>!cancelled&&!lookupFailed);
+      if(cancelled)return;
+      setMetadataProgress({done:completedLookup,total,state:incomplete||lookupFailed?"error":"done"});
+      if(!incomplete&&!lookupFailed)setReportReady(true);
     })();
     return()=>{cancelled=true;controller.abort();};
   },[metadataSignature,demo,metadataRevision,syncing,awaitingHistory,historyActive,viewingSaved]);
@@ -397,7 +411,7 @@ export default function App() {
     }
     restorationRequest.current = null;
   };
-  const syncReport = async (months = selectedMonths, restoring = false) => {
+  const syncReport = async (months = selectedMonths, restoring = false, reuseHistory = false) => {
     if (IS_UI_PREVIEW) return;
     const requestedMonths = [...new Set(months)].filter(value => /^20\d{2}-(0[1-9]|1[0-2])$/.test(value)).sort();
     if (!requestedMonths.length) return;
@@ -426,6 +440,8 @@ export default function App() {
     setReportReady(false); setAllowPartial(false); setIngestionError("");
     setMetadataProgress({done:0,total:0,state:"idle"});
     setSelectedMonths(requestedMonths);
+    // Save the user's chosen scope before reading, so a refresh can resume it.
+    try { localStorage.setItem(PERSONAL_MONTHS_KEY, JSON.stringify(requestedMonths)); } catch { /* Storage is optional. */ }
     setReadIssues([]);
     try {
       // Show the local archive immediately while refreshing the connected sources.
@@ -448,16 +464,17 @@ export default function App() {
           });
         }
       } catch { if (!active()) return; }
-      for (const [index, selectedMonth] of [...requestedMonths].reverse().entries()) {
+      let completedMonths=0;
+      await runImportQueue([...requestedMonths].reverse(), async selectedMonth => {
         if (!active()) return;
-        setSyncProgress(`${language === "zh" ? "正在读取" : "Reading"} ${selectedMonth} · ${index + 1}/${requestedMonths.length}`);
+        setSyncProgress(`${language === "zh" ? "正在读取" : "Reading"} ${selectedMonth} · ${completedMonths}/${requestedMonths.length}`);
         try {
-          const load = () => apiFetch(`/api/report?month=${encodeURIComponent(selectedMonth)}`, { signal: controller.signal });
+          const load = () => apiFetch(`/api/report?month=${encodeURIComponent(selectedMonth)}${reuseHistory?"&reuseHistory=true":""}`, { signal: controller.signal });
           let response = await load();
           if (!active()) return;
           // Rate-limited months stay in the queue; cancelling stops both the wait and the request.
           for (let retry = 0; response.status === 429 && retry < 12; retry++) {
-            setSyncProgress(language === "zh" ? `稍候继续读取 ${selectedMonth} · ${index + 1}/${requestedMonths.length}` : `Continuing shortly: ${selectedMonth} · ${index + 1}/${requestedMonths.length}`);
+            setSyncProgress(language === "zh" ? `稍候继续读取 ${selectedMonth} · ${completedMonths}/${requestedMonths.length}` : `Continuing shortly: ${selectedMonth} · ${completedMonths}/${requestedMonths.length}`);
             await wait(5000);
             if (!active()) return;
             response = await load();
@@ -466,7 +483,7 @@ export default function App() {
           if (response.status === 401) {
             requiresReconnect = true;
             issues.push({ month: selectedMonth, code: "CONNECTION_EXPIRED", message: "账号连接已失效，请重新连接后读取这个月份。" });
-            break;
+            return;
           }
           if (!response.ok) throw new Error("READ_FAILED");
           const data = await response.json();
@@ -499,8 +516,8 @@ export default function App() {
           // A failed or malformed month does not discard earlier successes or skip later months.
           issues.push({ month: selectedMonth, code: "READ_FAILED", message: "" });
         }
-        setSyncCounts({done:index+1,total:requestedMonths.length});
-      }
+        setSyncCounts({done:++completedMonths,total:requestedMonths.length});
+      }, ()=>active()&&!requiresReconnect);
       if (!active()) return;
       // An empty personal snapshot carries no invented platforms, songs or zero listening time.
       // Keep the attempted selection and its diagnostics visible even if every month failed.
@@ -531,6 +548,7 @@ export default function App() {
     }
   };
   const syncReportRef = useRef(syncReport);
+  const connectAndReadRef = useRef<(provider?:PlatformId)=>Promise<void>>(async()=>{});
   useEffect(() => { syncReportRef.current = syncReport; });
   useEffect(() => {
     if (IS_UI_PREVIEW) return;
@@ -547,7 +565,24 @@ export default function App() {
         if (Array.isArray(data.providers) && data.providers.some((provider: { connected?: unknown }) => provider?.connected === true)) {
           setConnectedProviders(data.providers.filter((provider: { connected?: unknown }) => provider?.connected === true).map((provider: { id: PlatformId }) => provider.id));
           let restoredEntry: "connections" | "period" | "report" = "connections";
-          try { restoredEntry = restoredConnectionEntry(localStorage.getItem(PERIOD_PENDING_KEY), !!localStorage.getItem(PERSONAL_MONTHS_KEY)); } catch { /* Storage is optional. */ }
+          let pendingStep:string|null=null,hasSavedMonths=false;
+          try {
+            pendingStep=localStorage.getItem(PERIOD_PENDING_KEY);hasSavedMonths=!!localStorage.getItem(PERSONAL_MONTHS_KEY);
+            restoredEntry = restoredConnectionEntry(pendingStep,hasSavedMonths);
+          } catch { /* Storage is optional. */ }
+          if(IS_BROWSER_STORAGE&&!pendingStep&&data.providers.some((provider:{id:string;connected:boolean})=>provider.id==="netease"&&provider.connected)){
+            const historyResponse=await apiFetch("/api/history/netease",{signal:controller.signal});
+            const history=historyResponse.ok?(await historyResponse.json()).job:null;
+            if(controller.signal.aborted||request!==liveRequest.current)return;
+            if(history?.state==="paused"){
+              clearTimeout(timeout);setEntry("report");
+              void connectAndReadRef.current("netease");return;
+            }
+            if(!hasSavedMonths&&history?.state==="complete"&&history.availableMonths?.length){
+              clearTimeout(timeout);setEntry("report");
+              void syncReportRef.current(history.months.map((item:{month:string})=>item.month),true,true);return;
+            }
+          }
           if (restoredEntry !== "report") { setEntry(restoredEntry); return; }
           setEntry("report");
           clearTimeout(timeout);
@@ -615,7 +650,7 @@ export default function App() {
     setSelectedMonths(orderedMonths); setReadIssues(issues); setFilter("all");
     setSyncCounts({done:new Set(inputs.map(input=>input.period.start.slice(0,7))).size,total:orderedMonths.length});
     try { localStorage.setItem("zmusicstats-personal-months",JSON.stringify(orderedMonths)); } catch { /* optional */ }
-    if(finishInitialImport)void syncReport(orderedMonths);
+    if(finishInitialImport)void syncReport(orderedMonths,false,true);
   };
   const connectAndRead = async (provider?:PlatformId) => {
     setViewingSaved(false);
@@ -656,6 +691,7 @@ export default function App() {
     }
     void syncReport();
   };
+  connectAndReadRef.current=connectAndRead;
   const showDemo = () => {
     setViewingSaved(false);
     setEntry("report");
@@ -745,6 +781,9 @@ export default function App() {
   const preparing = syncing || (!demo && (awaitingHistory || historyActive || !reportReady || metadataProgress.state==="loading" || Boolean(ingestionError)));
   useReportSlides(entry === "report" && (!preparing || allowPartial) && modal === null);
   const preparationError = ingestionError || (!syncing&&!awaitingHistory&&metadataProgress.state==="error" ? (language==="zh" ? "部分歌曲资料未读取完成，请重试后再查看完整报告。 (METADATA_INCOMPLETE)" : "Some song metadata is incomplete. Retry before viewing the full report. (METADATA_INCOMPLETE)") : "");
+  const importStage = reportImportStage({active:!demo&&!viewingSaved&&entry==="report",error:!!preparationError,reading:syncing||awaitingHistory||historyActive,metadata:metadataProgress.state,ready:reportReady,hasData:monthlyInputs.some(input=>input.platforms.some(platform=>platform.tracks.length||typeof platform.listenSeconds==="number"))});
+  const importNotification = useImportNotification(importStage,language,setToast);
+  const importNotice = <ImportNotice language={language} permission={importNotification.permission} requesting={importNotification.requesting} onToggle={()=>void importNotification.enable()}/>;
 
   const historyContent = viewingSaved ? <p className="scope-note">{language === "zh" ? "正在查看本机保存的报告；重新连接平台后可以继续读取。" : "Viewing saved reports. Reconnect a platform to read more."}</p> : IS_UI_PREVIEW ? <p className="scope-note">{UI_PREVIEW_CONNECTION_REASON[language]}</p> : <>
     {demo ? <p className="scope-note">{language === "zh" ? "连接音乐账号后，这里会显示历史读取进度与各月份状态。" : "Connect an account to see reading progress and monthly availability here."}</p> : <>
@@ -752,13 +791,14 @@ export default function App() {
         syncing={syncing} syncProgress={syncProgress} syncDone={syncCounts.done} syncTotal={syncCounts.total} metadataProgress={metadataProgress}
         actionsBusy={awaitingHistory || historyActive}
         onRetry={()=>void connectAndRead()} onRetryMetadata={retryMetadata} />
+        {preparing&&importNotice}
         {!demo && <HistoryImport language={language} onImported={loadImportedHistory} autoApply={awaitingHistory && connectingProvider==="netease"} onStatus={job=>{
           setHistoryActive(job.state==="running"||job.state==="discovering");
           if(job.state==="running"||job.state==="discovering"){
             setReportReady(false);
             setHistoryProgress({completed:job.completed,total:job.total,detail:job.inFlight.join(" · ")});
           }
-          if(awaitingHistory && connectingProvider==="netease" && (job.state==="failed"||job.state==="cancelled"||(job.state==="complete"&&!job.availableMonths.length))){
+          if(((awaitingHistory&&connectingProvider==="netease")||historyActive) && (job.state==="failed"||job.state==="cancelled"||(job.state==="complete"&&!job.availableMonths.length))){
             setAwaitingHistory(false);setIngestionError(job.error?.message ?? (language==="zh" ? "历史数据读取未完成，请重试。" : "History import did not finish. Retry."));
           }
         }} onError={error=>{setAwaitingHistory(false);setIngestionError(`${error.message} (${error.code})`);}} />}
@@ -793,6 +833,7 @@ export default function App() {
         </section> : entry === "period" ? <PeriodWelcome language={language} onContinue={startFirstReport} onBack={returnToConnections} /> : <>
           {preparing && !allowPartial && reportToolbar}
           {preparing && !allowPartial ? <ReportLoading language={language} phase={awaitingHistory||historyActive?"history":syncing?"reports":"metadata"}
+            notice={importNotice}
             detail={awaitingHistory||historyActive?historyProgress.detail:syncing?syncProgress:(language==="zh"?"正在核对每首歌曲的曲风、封面和长度。":"Checking each song’s genres, artwork, and length.")}
             completed={awaitingHistory||historyActive?historyProgress.completed:syncing?syncCounts.done:metadataProgress.done} total={awaitingHistory||historyActive?historyProgress.total:syncing?syncCounts.total:metadataProgress.total}
             error={preparationError} onRetry={()=>{if(ingestionError){if(connectingProvider)void connectAndRead(connectingProvider);else void syncReport();}else retryMetadata();}}

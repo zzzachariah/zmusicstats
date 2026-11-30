@@ -110,6 +110,18 @@ test("official available months skip older requests only for the same credential
   assert.equal(calls.length, before + 2);
 });
 
+test("cloud-deserialized credentials reuse only their own verified month directory", async()=>{
+  const {adapters,calls}=setup();
+  await adapters.qqHistoryMonths({...credential});
+  const before=calls.length;
+  await adapters.qqHistoryMonths({...credential});
+  const absent=await adapters.report("qq",{...credential},"2020-01");
+  assert.equal(calls.length,before);
+  assert.equal(absent.issues[0].code,"PERIOD_UNAVAILABLE");
+  await adapters.qqHistoryMonths({...credential,secret:"another-user"});
+  assert.equal(calls.length,before+1);
+});
+
 test("empty month directories never suppress a later month request", async () => {
   const { adapters, calls } = setup({ "/user/listening-report": { ...duration, availableDates: [] } });
   await adapters.report("qq", credential, "2026-10");

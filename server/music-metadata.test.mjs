@@ -76,11 +76,12 @@ test("batched native detail covers and wiki genres are cached, and listening cou
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("metadata lookup concurrency stays bounded and native genre avoids Apple search", async () => {
-  let active = 0; let maximum = 0; let searches = 0;
-  const service = createMusicMetadata({ concurrency: 20, loadNeteaseDetails: async ids => ({ songs: ids.map(id => ({ id, dt: 240000 })) }), loadNeteaseWiki: async () => { maximum = Math.max(maximum, ++active); await new Promise(resolve => setImmediate(resolve)); active--; return wiki; }, searchApple: async () => { searches++; return catalog(song()); } });
-  const result = await service.enrich(Array.from({ length: 8 }, (_, index) => ({ ...track, id: String(index + 1) })));
-  assert.equal(maximum, 3); assert.equal(searches, 0); assert.equal(result.items.length, 8);
+test("a 12-song batch retains the same 3-worker limit, uses one detail request and avoids unnecessary Apple searches", async () => {
+  let active = 0; let maximum = 0; let searches = 0; let detailRequests=0;
+  const service = createMusicMetadata({ concurrency: 20, loadNeteaseDetails: async ids => { detailRequests++; return { songs: ids.map(id => ({ id, dt: 240000 })) }; }, loadNeteaseWiki: async () => { maximum = Math.max(maximum, ++active); await new Promise(resolve => setImmediate(resolve)); active--; return wiki; }, searchApple: async () => { searches++; return catalog(song()); } });
+  const result = await service.enrich(Array.from({ length: 12 }, (_, index) => ({ ...track, id: String(index + 1) })));
+  assert.equal(maximum, 3); assert.equal(searches, 0); assert.equal(detailRequests,1); assert.equal(result.items.length, 12);
+  assert.ok(result.items.every(item=>item.complete===true));
 });
 
 test("failed genre lookup preserves cover and length but never becomes a completed negative cache hit", async () => {

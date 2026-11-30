@@ -1,4 +1,4 @@
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import type { Language as Locale } from "../lib/i18n";
 import "./report-loading.css";
 
@@ -14,6 +14,7 @@ export interface ReportLoadingProps {
   error?: string;
   onRetry?: () => void;
   onDetails?: () => void;
+  notice?: ReactNode;
 }
 
 const words = {
@@ -56,6 +57,7 @@ export function ReportLoading({
   error,
   onRetry,
   onDetails,
+  notice,
 }: ReportLoadingProps) {
   const titleId = useId();
   const t = words[language];
@@ -118,6 +120,7 @@ export function ReportLoading({
               {onPreview && <button type="button" className="report-loading-preview" onClick={onPreview}>{t.preview}</button>}
             </div>
           )}
+          {notice}
         </div>
       </div>
     </section>

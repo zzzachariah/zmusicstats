@@ -73,8 +73,10 @@ export function HistoryImport({language,onImported,autoApply=false,onStatus,onEr
     }
   },[reportError]);
   useEffect(()=>{
-    mounted.current=true; let stopped=false; let timer:ReturnType<typeof setTimeout>; const controller=new AbortController();
+    mounted.current=true; let stopped=false; let polling=false; let timer:ReturnType<typeof setTimeout>; const controller=new AbortController();
     const poll=async()=>{
+      if(stopped||polling)return;
+      polling=true;
       const request=new AbortController();const abort=()=>request.abort();
       controller.signal.addEventListener("abort",abort,{once:true});
       const timeout=setTimeout(abort,12_000);
@@ -98,11 +100,13 @@ export function HistoryImport({language,onImported,autoApply=false,onStatus,onEr
           applyOnCompletion.current=false;
           reportError(request.signal.aborted?"HISTORY_STATUS_TIMEOUT":cause instanceof Error?cause.message:"HISTORY_STATUS_UNAVAILABLE",languageRef.current==="zh"?"暂时无法确认历史读取状态，请检查连接后重试。":"Could not confirm history import status. Check the connection and retry.");
         }
-      }finally{clearTimeout(timeout);controller.signal.removeEventListener("abort",abort);}
+      }finally{clearTimeout(timeout);controller.signal.removeEventListener("abort",abort);polling=false;}
       if(!stopped)timer=setTimeout(poll,2500);
     };
+    const resume=()=>{if(document.visibilityState==="visible"){clearTimeout(timer);void poll();}};
+    document.addEventListener("visibilitychange",resume);window.addEventListener("pageshow",resume);
     void poll();
-    return()=>{stopped=true;mounted.current=false;controller.abort();resultController.current?.abort();clearTimeout(timer);};
+    return()=>{stopped=true;mounted.current=false;controller.abort();resultController.current?.abort();clearTimeout(timer);document.removeEventListener("visibilitychange",resume);window.removeEventListener("pageshow",resume);};
   },[readResults,reportError]);
   const act=async(method:"POST"|"DELETE")=>{
     setBusy(true);setError("");

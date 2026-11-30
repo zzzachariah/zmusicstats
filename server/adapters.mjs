@@ -1,4 +1,5 @@
 // This bridge speaks to configured gateways. It never stores music credentials in the browser.
+import { createHash } from "node:crypto";
 import { publicAccount } from "./account.mjs";
 import { neteaseMonthReadiness, neteasePeriodMatches, neteaseTopSongFallback, neteaseHistoryDirectory, neteaseMonthSeconds } from "./netease-report.mjs";
 import { appleDeveloperTokenUsable, createAppleDeveloperTokenProvider } from "./apple-developer.mjs";
@@ -225,7 +226,18 @@ export function createAdapters(config, fetchImpl = fetch) {
   const appleDeveloper = createAppleDeveloperTokenProvider(config);
   let appleConfigVerifiedUntil = 0;
   let appleConfigVerifiedToken = null;
-  const qqAvailableMonths = new WeakMap();
+  // Cloud requests deserialize a fresh credential object each time; object identity
+  // cannot reuse a directory. Keep a bounded, short-lived, credential-scoped digest.
+  const qqAvailableMonths = new Map();
+  const qqCredentialKey = credential => createHash("sha256").update(JSON.stringify([credential?.kind, credential?.secret])).digest("hex");
+  const saveQqMonths = (credential, months) => {
+    for (const [key, entry] of qqAvailableMonths) if (entry.expiresAt <= Date.now()) qqAvailableMonths.delete(key);
+    const key = qqCredentialKey(credential);
+    qqAvailableMonths.delete(key);
+    qqAvailableMonths.set(key, { months: new Set(months), expiresAt: Date.now() + 10 * 60_000 });
+    while (qqAvailableMonths.size > 256) qqAvailableMonths.delete(qqAvailableMonths.keys().next().value);
+    return qqAvailableMonths.get(key);
+  };
 
   async function request(
     base,
@@ -411,13 +423,12 @@ export function createAdapters(config, fetchImpl = fetch) {
     async qqHistoryMonths(credential, { signal } = {}) {
       if (credential?.kind !== "gateway")
         throw new ApiError(422, "HISTORY_DIRECTORY_UNAVAILABLE", "当前 QQ 连接方式暂未提供可读取月份目录。");
-      let directory = qqAvailableMonths.get(credential);
+      let directory = qqAvailableMonths.get(qqCredentialKey(credential));
       if (!directory || directory.expiresAt <= Date.now()) {
         // Without date, GetBar returns its current readable directory. The directory is
         // authoritative for availability only, not proof that every report has loaded.
         const payload = await qq("/user/listening-report", { range: "month" }, credential.secret, { signal });
-        directory = { months: new Set(qqDirectoryMonths(payload)), expiresAt: Date.now() + 10 * 60_000 };
-        qqAvailableMonths.set(credential, directory);
+        directory = saveQqMonths(credential, qqDirectoryMonths(payload));
       }
       return {
         provider: "qq",
@@ -736,18 +747,20 @@ export function createAdapters(config, fetchImpl = fetch) {
       } else {
         const date = month.replace("-", "");
         const unavailableMonth = () => ({ platform: base, issues: [{ provider, code: "PERIOD_UNAVAILABLE", message: "QQ 音乐当前返回的可读取月份目录不包含这个月份，不代表该月没有听歌。" }] });
-        const knownMonths = qqAvailableMonths.get(credential);
+        const knownMonths = qqAvailableMonths.get(qqCredentialKey(credential));
         if (knownMonths?.expiresAt > Date.now() && !knownMonths.months.has(month)) return unavailableMonth();
         const results = await Promise.allSettled([
           qq(
             "/user/listening-rank",
             { range: "month", date },
             credential.secret,
+            readOptions,
           ),
           qq(
             "/user/listening-report",
             { range: "month", date },
             credential.secret,
+            readOptions,
           ),
         ]);
         if (results[1].status === "fulfilled" && results[1].value?.range === "month" && results[1].value.date === date) {
@@ -755,7 +768,7 @@ export function createAdapters(config, fetchImpl = fetch) {
           try { months = qqDirectoryMonths(results[1].value); }
           catch { /* A missing or malformed directory must never suppress a later read. */ }
           if (months) {
-            qqAvailableMonths.set(credential, { months: new Set(months), expiresAt: Date.now() + 10 * 60_000 });
+            saveQqMonths(credential, months);
             if (!months.includes(month)) return unavailableMonth();
           }
         }

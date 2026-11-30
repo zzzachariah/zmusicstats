@@ -194,7 +194,7 @@ export function createCloudApi({ env = process.env, store, adapters, artwork, wa
         await limit(`${id}:metadata`, 24);
         const { tracks } = await body(request);
         if (!Array.isArray(tracks) || tracks.length > 20 || tracks.some(track => !PROVIDERS.includes(track?.provider) || typeof track.id !== "string" || !track.id || track.id.length > 128 || typeof track.title !== "string" || track.title.length > 500 || typeof track.artist !== "string" || track.artist.length > 500 || (track.album != null && (typeof track.album !== "string" || track.album.length > 500)))) throw failure(400, "INVALID_TRACKS", "一次最多查询 20 首有效歌曲。");
-        const result = await adapters.metadata(tracks.map(({ provider, id, title, artist, album }) => ({ provider, id, title, artist, album })), session.connections);
+        const result = await adapters.metadata(tracks.map(({ provider, id, title, artist, album }) => ({ provider, id, title, artist, album })), session.connections, { signal: request.signal });
         await stillCurrent(); return reply(result);
       }
       throw failure(404, "NOT_FOUND", "请求的功能不存在。");

@@ -1,6 +1,7 @@
 import { IS_BROWSER_STORAGE } from "./runtime-mode.ts";
 import { indexedStore, type LocalStore } from "./browser-storage.ts";
 import type { PlatformId, ReportInput } from "./report.ts";
+import { runImportQueue } from "./import-queue.ts";
 
 type Provider = { id: PlatformId; connected: boolean; reportScope?: string; connectionId?: string; account?: { nickname: string } };
 type Issue = { provider?: PlatformId; code: string; message: string };
@@ -16,7 +17,38 @@ const period = (month: string) => ({ start: `${month}-01`, end: `${month}-${new 
 
 export function createBrowserApi({ store, nativeFetch = fetch, now = Date.now }: { store: LocalStore; nativeFetch?: typeof fetch; now?: () => number }) {
   let providers: Provider[] | null = null, job = blankJob(), controller: AbortController | undefined, jobScope = "", generation = 0;
+  const qqDirectories = new Map<string, { months: Set<string> | null; expiresAt: number }>();
+  const qqDirectoryRequests = new Map<string, Promise<Set<string> | null>>();
   const reportKey = (provider: Provider, month = "") => `report:${provider.reportScope ?? provider.connectionId}:${provider.id}:${month}`;
+  async function qqMonths(provider: Provider, signal?: AbortSignal): Promise<Set<string> | null> {
+    const scope = reportKey(provider);
+    const cached = qqDirectories.get(scope);
+    if (cached && cached.expiresAt > now()) return cached.months;
+    if (qqDirectoryRequests.has(scope)) return qqDirectoryRequests.get(scope)!;
+    const revision = generation;
+    const pending = (async () => {
+      try {
+        const response = await nativeFetch("/api/history/qq/months", { signal });
+        if (!response.ok) return null;
+        const data = await response.json();
+        if (revision !== generation || signal?.aborted) return null;
+        // Only a complete, provider-verified directory can suppress a monthly read.
+        if (data.provider !== "qq" || data.rangeVerified !== true || data.scope !== "currently-readable" || !Array.isArray(data.months) || !data.months.every(monthValid)) return null;
+        const months = new Set<string>(data.months);
+        qqDirectories.set(scope, { months, expiresAt: now() + 10 * 60_000 });
+        return months;
+      } catch { return null; }
+      finally {
+        // A failed discovery must not add the same slow request to every month.
+        // null means "unknown": monthly reads still run normally during this backoff.
+        if (revision === generation && !signal?.aborted && !((qqDirectories.get(scope)?.expiresAt ?? 0) > now()))
+          qqDirectories.set(scope, { months: null, expiresAt: now() + 60_000 });
+        qqDirectoryRequests.delete(scope);
+      }
+    })();
+    qqDirectoryRequests.set(scope, pending);
+    return pending;
+  }
   const refresh = async () => {
     const response = await nativeFetch("/api/connections");
     if (!response.ok) throw Error("CONNECTION_EXPIRED");
@@ -40,9 +72,16 @@ export function createBrowserApi({ store, nativeFetch = fetch, now = Date.now }:
     for (const provider of selected) {
       const cached = await store.get<Cached>(reportKey(provider, month));
       const immutable = month < new Date(now()).toISOString().slice(0, 7) && provider.id !== "apple";
-      if (cached && url.searchParams.get("refresh") !== "true" && (immutable || now() - cached.storedAt < 5 * 60_000) && cached.issues.every(issue => informational.has(issue.code))) { platforms.push(cached.platform); issues.push(...cached.issues); }
-      else missing.push(provider);
+      const reusable = cached && (cached.issues.every(issue => informational.has(issue.code)) || (provider.id === "netease" && url.searchParams.get("reuseHistory") === "true"));
+      if (cached && reusable && url.searchParams.get("refresh") !== "true" && (immutable || now() - cached.storedAt < 5 * 60_000)) { platforms.push(cached.platform); issues.push(...cached.issues); }
+      else {
+        const knownMonths = provider.id === "qq" ? await qqMonths(provider, init?.signal ?? undefined) : null;
+        if (knownMonths && !knownMonths.has(month))
+          issues.push({ provider: "qq", code: "PERIOD_UNAVAILABLE", message: "QQ 音乐当前返回的可读取月份目录不包含这个月份，不代表该月没有听歌。" });
+        else missing.push(provider);
+      }
     }
+    if (generation !== revision || init?.signal?.aborted) throw Error("CONNECTION_CHANGED");
     let fetchedAt = new Date(now()).toISOString();
     if (missing.length) {
       const response = await nativeFetch(`/api/report?month=${month}&providers=${missing.map(p => p.id).join(",")}`, init);
@@ -81,7 +120,7 @@ export function createBrowserApi({ store, nativeFetch = fetch, now = Date.now }:
       job.months = [...new Set<string>(directory.months)].filter(month => month < current).sort().reverse().map(month => ({ month, state: "queued", full: false, issues: [] }));
       job.state = "running"; await save();
       // Browser owns the queue. Each request is bounded; closing this tab stops new work.
-      for (const item of job.months) {
+      await runImportQueue(job.months, async item => {
         if (!active()) return;
         item.state = "reading"; await save();
         try {
@@ -89,7 +128,7 @@ export function createBrowserApi({ store, nativeFetch = fetch, now = Date.now }:
           for (let attempt = 0; attempt < 14; attempt++) {
             response = await readReport(new URL(`/api/report?month=${item.month}&providers=netease`, "https://local.invalid"), { signal: AbortSignal.any([signal, AbortSignal.timeout(75_000)]) });
             if (response.status !== 429) break;
-            await new Promise<void>((resolve, reject) => { const done = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); resolve(); }; const abort = () => { done(); reject(Error("IMPORT_CANCELLED")); }; const timer = setTimeout(done, 5000); signal.addEventListener("abort", abort, { once: true }); });
+            await new Promise<void>((resolve, reject) => { const done = () => { clearTimeout(timer); signal.removeEventListener("abort", abort); resolve(); }; const abort = () => { done(); reject(Error("IMPORT_CANCELLED")); }; const timer = setTimeout(done, 5000); signal.addEventListener("abort", abort, { once: true }); if(signal.aborted)abort(); });
           }
           const data = await response!.json() as Report & { error?: { code: string } };
           if (!active()) return;
@@ -104,7 +143,8 @@ export function createBrowserApi({ store, nativeFetch = fetch, now = Date.now }:
           if (["CONNECTION_EXPIRED", "NOT_CONNECTED", "BROWSER_STORAGE_UNAVAILABLE"].includes(item.issues[0].code)) throw error;
         }
         await save();
-      }
+      }, active);
+      if (!active()) return;
       job.state = "complete"; job.finishedAt = now(); await save();
     } catch (error) {
       if (!active()) return;
@@ -122,7 +162,9 @@ export function createBrowserApi({ store, nativeFetch = fetch, now = Date.now }:
         if (!scope) return method === "GET" ? json({ job: blankJob() }) : json({ error: { code: "NOT_CONNECTED" } }, 401);
         if (scope !== jobScope) {
           controller?.abort(); jobScope = scope; job = await store.get<Job>(`job:${scope}`) ?? blankJob();
-          if (["running", "discovering"].includes(job.state)) { job.state = "cancelled"; job.months.forEach(m => { if (["queued", "reading"].includes(m.state)) m.state = "cancelled"; }); }
+          // A previous page stopped while work was active. Keep explicit user stops
+          // distinct so restoration resumes only interrupted work, never cancelled work.
+          if (["running", "discovering"].includes(job.state)) { job.state = "paused"; job.months.forEach(m => { if (["queued", "reading"].includes(m.state)) m.state = "paused"; }); }
         }
         if (method === "POST" && !["running", "discovering"].includes(job.state)) {
           job = { ...blankJob(), state: "discovering" }; controller = new AbortController();
