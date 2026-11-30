@@ -857,7 +857,7 @@ export default function App() {
                 </div>
                 <Record report={report} language={language} />
               </section>
-              <div id="report-platforms" tabIndex={-1} data-report-slide><PlatformDonut report={report} language={language} /></div>
+              <div id="report-platforms" tabIndex={-1} data-report-slide><PlatformDonut report={report} language={language} monthlyInputs={monthlyInputs} selectedMonths={selectedMonths} readIssues={readIssues} /></div>
               <div className="single-report-content">
                 <section className="tracks-panel" id="report-ranking" tabIndex={-1} data-report-slide>
                   <div className="section-heading"><div><span className="eyebrow">ON REPEAT</span><h2>{t.mostPlayed}</h2></div>

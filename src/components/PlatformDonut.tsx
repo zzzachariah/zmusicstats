@@ -1,14 +1,19 @@
 import { useMemo, useState, type CSSProperties } from "react";
-import type { Locale, MusicReport } from "../lib/report";
+import type { Locale, MusicReport, ReportInput } from "../lib/report";
+import type { MonthlySourceIssue } from "../lib/monthly-sources";
 import { ChartRing, type DonutSegment } from "./GenreDonut";
 import { PlatformIcon } from "./PlatformIcon";
 import { TimePerspective } from "./TimePerspective";
 import { resolvePlatformListeningTime } from "../lib/listening-time";
+import { MonthlySourceCalendar } from "./MonthlySourceCalendar";
 import "./charts.css";
 
 export interface PlatformDonutProps {
   report: MusicReport;
   language: Locale;
+  monthlyInputs?: readonly ReportInput[];
+  selectedMonths?: readonly string[];
+  readIssues?: readonly MonthlySourceIssue[];
 }
 
 function formatSourceTime(seconds: number, language: Locale): string {
@@ -18,10 +23,12 @@ function formatSourceTime(seconds: number, language: Locale): string {
   return `${value.toLocaleString(zh ? "zh-CN" : "en", { maximumFractionDigits: 1 })} ${unit}`;
 }
 
-export function PlatformDonut({ report, language }: PlatformDonutProps) {
+export function PlatformDonut({ report, language, monthlyInputs = [], selectedMonths = [], readIssues = [] }: PlatformDonutProps) {
   const zh = language === "zh";
   const [selected, setSelected] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
+  const [view, setView] = useState<"total" | "months">("total");
+  const monthly = selectedMonths.length > 0 && view === "months";
   const actualTime = report.durationComparable && report.platformShares.length > 0 &&
     report.platformShares.every((share) => Number.isFinite(share.seconds) && share.seconds >= 0) &&
     report.platformShares.some((share) => share.seconds > 0);
@@ -64,11 +71,15 @@ export function PlatformDonut({ report, language }: PlatformDonutProps) {
     ? `${title}. ${totalLabel}. ${segments.map((segment) => `${segment.label} ${segment.percentage.toFixed(1)}%`).join("; ")}${actualTime ? "" : zh ? "。这是曲目来源占比，不代表听歌时长。" : ". These are track-source shares, not listening-time shares."}`
     : zh ? "尚未取得曲目或可比较的时长，不显示零值占比。" : "No tracks or comparable listening time are available yet; zero shares are not shown.";
   return (
-    <section className={`zm-donut-card zm-platform-donut${hasData ? "" : " is-empty"}`} aria-label={title} lang={zh ? "zh-CN" : "en"}>
+    <section className={`zm-donut-card zm-platform-donut${hasData ? "" : " is-empty"}`} aria-label={monthly ? zh ? "每月已读取曲目来源" : "Monthly retrieved track sources" : title} lang={zh ? "zh-CN" : "en"}>
       <div className="zm-donut-heading">
-        <span>{title}</span>
-        <span className="zm-donut-mode">{actualTime ? zh ? "实际时长" : "LISTENING TIME" : zh ? "曲目样本" : "TRACK SAMPLE"}</span>
+        <span>{monthly ? zh ? "每月已读取曲目来源" : "Monthly retrieved track sources" : title}</span>
+        {selectedMonths.length > 0 ? <div className="zm-platform-view-switch" role="group" aria-label={zh ? "来源视图" : "Source view"}>
+          <button type="button" aria-pressed={!monthly} onClick={() => setView("total")}>{zh ? "合计" : "Total"}</button>
+          <button type="button" aria-pressed={monthly} onClick={() => setView("months")}>{zh ? "按月" : "Monthly"}</button>
+        </div> : <span className="zm-donut-mode">{actualTime ? zh ? "实际时长" : "LISTENING TIME" : zh ? "曲目样本" : "TRACK SAMPLE"}</span>}
       </div>
+      <div hidden={monthly}>
       <div className="zm-donut-layout">
         <ChartRing segments={segments} selected={activeShare?.key ?? null}
           value={activeSource && !activeShare ? "—" : hasData ? activeShare ? `${activeShare.percentage.toFixed(1)}%` : (actualTime ? total / 3600 : total).toLocaleString(zh ? "zh-CN" : "en", { maximumFractionDigits: actualTime ? 1 : 0 }) : "—"}
@@ -117,6 +128,8 @@ export function PlatformDonut({ report, language }: PlatformDonutProps) {
           ? zh ? "已知时长见各平台；曲目样本尚未返回，暂不绘制来源占比。" : "Known listening time is shown per platform. Track samples have not arrived, so no source shares are drawn."
           : zh ? "数据尚未取得，不会按零播放或零小时处理。" : "Unavailable data is not treated as zero plays or zero listening hours."}</p>
       {sources.length > 0 ? <p className="zm-donut-footnote">{zh ? "已知时长按平台独立保留；未提供不等于零。播放次数仅合计已读取月榜中的已知次数，未包含榜单之外的播放。" : "Known listening time is retained separately for each platform; unavailable does not mean zero. Play counts sum known counts in retrieved monthly rankings only, excluding plays outside those samples."}</p> : null}
+      </div>
+      {selectedMonths.length > 0 ? <div hidden={!monthly}><MonthlySourceCalendar inputs={monthlyInputs} selectedMonths={selectedMonths} issues={readIssues} language={language} active={monthly} /></div> : null}
     </section>
   );
 }
