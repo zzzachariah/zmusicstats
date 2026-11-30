@@ -8,6 +8,7 @@ import { copy, type Language } from "../lib/i18n";
 import type { PlatformId } from "../lib/report";
 import { connectionErrorMessage, connectionResponseError } from "../lib/connection-errors";
 import { connectAppleMusic, prepareAppleMusic, type MusicKitInstance } from "../lib/apple-music";
+import { saveLoginQr, type QrSaveResult } from "../lib/save-login-qr";
 import { canOpenMobileAuth, readMobileAuth, mobileLaunchScheme, type MobileAuth } from "../lib/mobile-auth";
 import { IS_BROWSER_STORAGE, IS_UI_PREVIEW, UI_PREVIEW_LABEL, UI_PREVIEW_CONNECTION_REASON } from "../lib/runtime-mode";
 import "./connections.css";
@@ -85,6 +86,7 @@ function LiveConnections({
   const [appleError, setAppleError] = useState<unknown>();
   const [applePhase, setApplePhase] = useState<"authorizing" | "verifying" | null>(null);
   const [qr, setQr] = useState<QR | null>(null);
+  const [qrSave, setQrSave] = useState<{ id: string; state: QrSaveResult | "saving" | "failed" } | null>(null);
   const [mobileLayout, setMobileLayout] = useState(() => matchMedia("(max-width:600px),(hover:none),(pointer:coarse)").matches);
   const [showQrFallback, setShowQrFallback] = useState(false);
   const [mobileStatus, setMobileStatus] = useState<"idle" | "opening" | "pending" | "checking" | "unconfirmed">("idle");
@@ -339,7 +341,7 @@ function LiveConnections({
     actionController.current?.abort();
     const controller = new AbortController();
     actionController.current = controller;
-    setBusy(provider); setError(""); setQr(null);
+    setBusy(provider); setError(""); setQr(null); setQrSave(null);
     appLaunchQr.current = null; appLeftPage.current = false; clearTimeout(appLaunchTimer.current); setMobileStatus("idle"); setShowQrFallback(false);
     try {
       if (provider === "apple") {
@@ -380,6 +382,17 @@ function LiveConnections({
     setError(connectionErrorMessage(new Error("APPLE_AUTH_CANCELLED"), language));
   };
 
+  const saveNeteaseQr = async (challenge: QR) => {
+    if (challenge.expiresAt <= Date.now() || !["waiting", "scanned"].includes(challenge.state)) return;
+    setQrSave({ id: challenge.id, state: "saving" });
+    try {
+      const state = await saveLoginQr(challenge.qrImage);
+      if (mounted.current) setQrSave(current => current?.id === challenge.id ? { id: challenge.id, state } : current);
+    } catch {
+      if (mounted.current) setQrSave(current => current?.id === challenge.id ? { id: challenge.id, state: "failed" } : current);
+    }
+  };
+
   const disconnect = async (id: PlatformId) => {
     const attempt = ++actionSequence.current;
     actionController.current?.abort();
@@ -403,6 +416,16 @@ function LiveConnections({
   const connected = providers.some(provider => provider.connected);
   const qrActive = qr?.state === "waiting" || qr?.state === "scanned";
   const qrVisible = !mobileLayout || showQrFallback;
+  const qrSaveState = qrSave?.id === qr?.id ? qrSave?.state : undefined;
+  const qrSaveMessage = qrSaveState === "saving"
+    ? (language === "zh" ? "请在系统菜单选择“存储图像”或保存到照片；完成后点第 2 步。" : "Choose Save Image or save to Photos in the system menu, then continue to step 2.")
+    : qrSaveState === "downloaded"
+      ? (language === "zh" ? "已发起图片下载。如果图片在“文件”中，请先存入照片；也可以长按下方二维码保存到照片。" : "Image download started. If it is in Files, save it to Photos first. You can also long-press the QR below to save it to Photos.")
+      : qrSaveState === "shared"
+        ? (language === "zh" ? "确认二维码已存入照片后，点第 2 步打开网易云扫一扫。" : "Once the QR is saved to Photos, use step 2 to open the NetEase scanner.")
+        : qrSaveState === "cancelled"
+          ? (language === "zh" ? "已取消保存。可重新点第 1 步，或长按下方二维码保存到照片。" : "Saving was cancelled. Retry step 1 or long-press the QR below to save it to Photos.")
+          : qrSaveState === "failed" ? (language === "zh" ? "保存菜单未能打开，请长按下方二维码存储到照片，或截图保存。(QR_SAVE_FAILED)" : "The save menu could not open. Long-press the QR below to save it to Photos, or take a screenshot. (QR_SAVE_FAILED)") : "";
   const mobileMessage = mobileStatus === "opening"
     ? (language === "zh" ? `正在尝试打开${qr ? t[qr.provider] : "App"}…` : `Trying to open ${qr ? t[qr.provider] : "the app"}…`)
     : mobileStatus === "checking"
@@ -461,15 +484,17 @@ function LiveConnections({
         {qrActive && mobileLayout && <div className="mobile-login-tools">
           <strong>{qr.provider === "netease" ? (language === "zh" ? "先保存二维码，再打开扫一扫" : "Save the QR, then open the scanner") : (language === "zh" ? "授权后，返回此浏览器" : "After authorization, return to this browser")}</strong>
           <p>{qr.provider === "netease"
-            ? (language === "zh" ? "网易云目前不能直接跳到本次授权页。长按下方二维码存储到照片，或截图保存；再打开扫一扫，从相册识别并确认，最后返回此浏览器。" : "NetEase cannot open this authorization directly. Long-press the QR to save it to Photos, or take a screenshot. Open its scanner, select that image, and confirm. Then return to this browser.")
+            ? (language === "zh" ? "先点第 1 步，将二维码存入照片，再点第 2 步。在网易云扫一扫里选择“相册”，识别刚保存的二维码并确认登录，最后返回此网页。" : "Use step 1 to save the QR to Photos, then tap step 2. Choose Album in the NetEase scanner, select the saved QR, and confirm sign-in. Finally, return to this page.")
             : (language === "zh" ? "在 QQ 音乐确认后，点手机左上角的返回浏览器入口；没有该入口时，从应用切换器回到原来的浏览器。本页会自动确认连接，无需重新扫码。" : "Confirm in QQ Music, then tap the system’s return-to-browser link at the top left, or switch back to your original browser. This page checks automatically; no new scan is needed.")}</p>
+          {qr.provider === "netease" && <button type="button" className="small-button mobile-save-qr-primary" disabled={qrSaveState === "saving"} onClick={() => void saveNeteaseQr(qr)}>{qrSaveState === "saving" ? <LoaderCircle size={16} className="loading-spin" aria-hidden="true" /> : <Download size={16} aria-hidden="true" />}{language === "zh" ? "1. 保存二维码" : "1. Save QR image"}</button>}
           {qr.mobileAuth?.status === "available" ? <a className="small-button mobile-app-authorize" href={qr.mobileAuth.url}
             target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer"
             onClick={event => { if (!launchApp(qr)) event.preventDefault(); }}>
             <ExternalLink size={15} aria-hidden="true" />{qr.provider === "netease"
-              ? (language === "zh" ? "打开网易云扫一扫" : "Open NetEase scanner")
+              ? (language === "zh" ? "2. 打开网易云扫一扫" : "2. Open NetEase scanner")
               : (language === "zh" ? "打开 QQ 音乐继续授权" : "Continue in QQ Music")}
           </a> : <p className="mobile-login-limitation" role="status">{connectionErrorMessage(new Error(qr.mobileAuth?.status === "unavailable" ? qr.mobileAuth.code : "MOBILE_AUTH_UNAVAILABLE"), language)}</p>}
+          {qr.provider === "netease" && qrSaveMessage && <p className="mobile-qr-save-status" role="status" aria-live="polite">{qrSaveMessage}</p>}
           {mobileMessage && <p className="mobile-auth-status" role="status" aria-live="polite">
             {(mobileStatus === "opening" || mobileStatus === "checking") && <LoaderCircle size={16} className="loading-spin" aria-hidden="true" />}{mobileMessage}
           </p>}
@@ -482,9 +507,9 @@ function LiveConnections({
               <QrCode size={15} aria-hidden="true" />{language === "zh" ? "改用二维码" : "Use QR instead"}
             </button>}
           </div>
-          {showQrFallback && <p className="mobile-qr-fallback">{language === "zh" ? "可保存下方二维码，在 App 的扫一扫中从相册识别；也可用另一台设备展示后扫码。微信内无法打开 App 时，请在 Safari 或系统浏览器中重试。" : "Save the QR below and choose it in the app’s scanner, or display it on another device. If an in-app browser blocks opening the app, retry in Safari or your system browser."}</p>}
+          {showQrFallback && <p className="mobile-qr-fallback">{qr.provider === "netease" ? (language === "zh" ? "保存按钮不可用时，可长按下方二维码或截图保存。微信内无法打开网易云时，请在 Safari 或系统浏览器中重试。" : "If the save button is unavailable, long-press the QR below or take a screenshot. If an in-app browser blocks NetEase, retry in Safari or your system browser.") : (language === "zh" ? "可保存下方二维码，在 App 的扫一扫中从相册识别；也可用另一台设备展示后扫码。微信内无法打开 App 时，请在 Safari 或系统浏览器中重试。" : "Save the QR below and choose it in the app’s scanner, or display it on another device. If an in-app browser blocks opening the app, retry in Safari or your system browser.")}</p>}
         </div>}
-        {qrActive && mobileLayout && showQrFallback && <a className="small-button mobile-save-qr" href={qr.qrImage} download={`zmusicstats-${qr.provider}-login.png`}><Download size={15} aria-hidden="true" />{language === "zh" ? "保存登录二维码" : "Save login QR"}</a>}
+        {qrActive && mobileLayout && showQrFallback && qr.provider !== "netease" && <a className="small-button mobile-save-qr" href={qr.qrImage} download={`zmusicstats-${qr.provider}-login.png`}><Download size={15} aria-hidden="true" />{language === "zh" ? "保存登录二维码" : "Save login QR"}</a>}
       </div>}
       {refreshError && <div className="connection-refresh-error" role="alert"><p className="inline-error">{refreshError}</p><button className="small-button" disabled={loading} onClick={() => void refresh()}>{loading ? <LoaderCircle size={15} className="loading-spin" aria-hidden="true" /> : <RefreshCw size={15} aria-hidden="true" />}{t.retry}</button></div>}
       {error && <p className="inline-error" role="alert">{error}</p>}

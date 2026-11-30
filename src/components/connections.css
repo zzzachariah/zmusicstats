@@ -202,6 +202,8 @@
   .qr-section-mobile-app { display:flex; flex-direction:column; gap:12px; }
   .qr-section-mobile-app .mobile-login-tools { order:-1; margin-bottom:6px; padding:0 0 18px; border-top:0; border-bottom:1px solid var(--line); }
   .mobile-login-tools .mobile-app-authorize { width:100%; color:var(--paper); border-color:#9fb482; background:#35462b; }
+  .mobile-login-tools .mobile-save-qr-primary { width:100%; color:var(--paper); border-color:#c3b18e66; background:#c3b18e12; }
+  .mobile-login-tools .mobile-qr-save-status { padding:10px 12px; border-radius:8px; background:#c3b18e0c; }
   .mobile-login-tools .mobile-app-authorize:focus-visible { outline:2px solid #d5ab72; outline-offset:3px; }
   .mobile-login-tools .mobile-auth-status { display:flex; align-items:flex-start; gap:8px; padding:10px 12px; border-left:2px solid #9fb482; background:#9fb4820c; }
   .mobile-auth-status svg { flex:none; margin-top:4px; }
