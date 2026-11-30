@@ -6,6 +6,8 @@ import type { TrackInput } from "../lib/report";
 import "./apple-music-debug.css";
 
 type Stage = "preparing" | "ready" | "authorizing" | "verifying" | "connected" | "reading" | "complete";
+type ReplayView = { returned: number; hasMore: boolean; items: { id: string; rank: number; title: string; artist: string; artworkUrl?: string }[] };
+type Replay = { year: number; period: "year"; songs: ReplayView; artists: ReplayView; albums: ReplayView };
 
 /** Opt-in diagnostics. Normal onboarding keeps Apple marked unavailable until verified. */
 export default function AppleMusicDebug() {
@@ -16,9 +18,12 @@ export default function AppleMusicDebug() {
   const [retry, setRetry] = useState(0);
   const [tracks, setTracks] = useState<TrackInput[]>([]);
   const [fetchedAt, setFetchedAt] = useState("");
+  const [replay, setReplay] = useState<Replay[] | null>(null);
+  const [replayLoading, setReplayLoading] = useState(false);
+  const [replayError, setReplayError] = useState<unknown>();
   const instance = useRef<MusicKitInstance | null>(null);
   const alive = useRef(false);
-  const active = ["preparing", "authorizing", "verifying", "reading"].includes(stage) && !error;
+  const active = (["preparing", "authorizing", "verifying", "reading"].includes(stage) && !error) || replayLoading;
   const connected = ["connected", "reading", "complete"].includes(stage);
 
   useEffect(() => {
@@ -36,12 +41,26 @@ export default function AppleMusicDebug() {
   const authorize = async () => {
     if (!instance.current || active) return;
     setError(undefined); setTracks([]); setFetchedAt(""); setStage("authorizing");
+    setReplay(null); setReplayError(undefined);
     try {
       await connectAppleMusic(instance.current, () => { if (alive.current) setStage("verifying"); });
       if (alive.current) setStage("connected");
     } catch (reason) {
       if (alive.current) { setError(reason); setStage("ready"); }
     }
+  };
+
+  const readReplay = async () => {
+    if (active) return;
+    setReplayLoading(true); setReplayError(undefined);
+    try {
+      const response = await fetch("/api/apple/replay", { signal: AbortSignal.timeout(45000), cache: "no-store" });
+      if (!response.ok) throw await connectionResponseError(response, "APPLE_REPLAY_INVALID");
+      const result = await response.json();
+      if (!Array.isArray(result.summaries)) throw new Error("APPLE_REPLAY_INVALID");
+      if (alive.current) setReplay(result.summaries);
+    } catch (reason) { if (alive.current) setReplayError(reason); }
+    finally { if (alive.current) setReplayLoading(false); }
   };
 
   const readTracks = async () => {
@@ -92,17 +111,34 @@ export default function AppleMusicDebug() {
       </ol>
       <div className="apple-debug-status" role="status" aria-live="polite">
         {active && <LoaderCircle className="loading-spin" size={20} aria-hidden="true" />}
-        <span>{error ? connectionErrorMessage(error, language) : status[stage][zh ? 0 : 1]}</span>
+        <span>{replayLoading ? (zh ? "正在读取最新可用年度的 Apple Replay…" : "Reading the latest eligible Apple Replay year…") : error ? connectionErrorMessage(error, language) : status[stage][zh ? 0 : 1]}</span>
       </div>
       <div className="apple-debug-actions">
         {stage === "preparing" && error ? <button className="button primary" onClick={() => setRetry(value => value + 1)}><RefreshCw size={16} />{zh ? "重新检查配置" : "Recheck configuration"}</button>
           : !connected ? <button className="button primary" disabled={active} onClick={() => void authorize()}>{zh ? "登录并授权 Apple Music" : "Authorize Apple Music"}</button>
             : <button className="button primary" disabled={active} onClick={() => void readTracks()}>{stage === "complete" ? (zh ? "重新读取" : "Read again") : (zh ? "读取最近播放" : "Read recently played")}</button>}
         {connected && !active && <button className="quiet-button" onClick={() => void authorize()}>{zh ? "重新验证授权" : "Verify authorization again"}</button>}
+        {connected && <button className="button" disabled={active} onClick={() => void readReplay()}>{zh ? "读取年度 Replay" : "Read annual Replay"}</button>}
       </div>
       {stage === "authorizing" && <p className="apple-debug-note">{zh ? "如果没有看到登录窗口，请检查浏览器是否拦截了弹窗。" : "If no sign-in window appears, check whether the browser blocked pop-ups."}</p>}
       <p className="apple-debug-note">{zh ? "当前测试读取最近播放的歌曲、封面、曲风和单曲时长。这个接口不提供每月播放次数或累计听歌时长；不会把单曲长度当成你的收听时间。" : "This test reads recently played tracks, artwork, genres, and track lengths. This endpoint does not provide monthly play counts or total listening time. Track length is not listening time."}</p>
     </section>
+    {!!replayError && <p role="alert">{connectionErrorMessage(replayError, language)}</p>}
+    {replay && <section className="apple-debug-results" aria-label="Apple Music Replay">
+      <h2>Apple Music Replay</h2>
+      <p className="apple-debug-note">{zh ? "Apple 仅提供最新符合条件年份的 Replay。以下是返回的年度 Top 排行，不是所有历史月份，也不表示每首歌的播放次数或累计时长。" : "Apple provides Replay for the latest eligible year. These are returned annual top lists, not every historical month, play counts, or listening totals."}</p>
+      {!replay.length && <p>{zh ? "账号授权有效，但 Apple 尚未返回符合条件的年度 Replay。" : "Authorization is valid, but Apple has not returned an eligible annual Replay."}</p>}
+      {replay.map(summary => <div key={summary.year}><h3>{summary.year}</h3>
+        {(["songs", "artists", "albums"] as const).map(kind => <div key={kind}>
+          <h4>{({ songs: zh ? "歌曲" : "Songs", artists: zh ? "艺人" : "Artists", albums: zh ? "专辑" : "Albums" })[kind]} · {summary[kind].returned}{summary[kind].hasMore ? "+" : ""}</h4>
+          {summary[kind].returned > summary[kind].items.length && <p className="apple-debug-note">{zh ? "部分条目暂未返回名称和封面。" : "Some entries did not return names or artwork."}</p>}
+          <ul>{summary[kind].items.map(item => <li key={item.id}>
+            {item.artworkUrl ? <img src={`/api/artwork?url=${encodeURIComponent(item.artworkUrl)}`} width="56" height="56" alt="" loading="lazy" /> : <span className="apple-debug-cover">{item.rank}</span>}
+            <div><strong>{item.title}</strong><span>{item.artist}</span></div><span>#{item.rank}</span>
+          </li>)}</ul>
+        </div>)}
+      </div>)}
+    </section>}
     {fetchedAt && <section className="apple-debug-results" aria-labelledby="apple-results-title">
       <div className="apple-debug-results-heading"><h2 id="apple-results-title">{zh ? `已读取 ${tracks.length} 首歌曲` : `${tracks.length} tracks retrieved`}</h2><time dateTime={fetchedAt}>{new Date(fetchedAt).toLocaleString(zh ? "zh-CN" : "en-US")}</time></div>
       {!tracks.length && <p>{zh ? "Apple 返回了空列表。请确认此账号有最近的播放记录，并开启了 Apple Music 的“使用收听历史记录”，之后再试。" : "Apple returned an empty list. Check for recent listening activity and that Use Listening History is enabled, then retry."}</p>}

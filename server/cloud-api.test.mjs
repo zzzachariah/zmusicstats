@@ -47,3 +47,18 @@ test('a profile lookup completing after disconnect cannot reconnect the account'
  await f.call('/api/connections/qq','DELETE',cookie);release({nickname:'Old account'});
  const data=await(await pending).json();assert.equal(data.providers.find(p=>p.id==='qq').connected,false);
 });
+
+test('Apple Replay is session-scoped and a disconnect invalidates an in-flight result', async () => {
+ const f=fixture();
+ f.adapters.connectApple=async()=>({credential:{kind:'musickit',secret:'FIXTURE-APPLE-USER-TOKEN'},account:{nickname:'Apple Music'}});
+ const start=await f.call('/api/connections'),cookie=start.headers.get('set-cookie').split(';')[0];
+ assert.equal((await f.call('/api/apple/replay','GET',cookie)).status,401);
+ assert.equal((await f.call('/api/auth/apple/token','POST',cookie,{musicUserToken:'fixture-token'})).status,200);
+ let release,started;const began=new Promise(resolve=>{started=resolve;});
+ f.adapters.appleReplay=credential=>new Promise(resolve=>{assert.equal(credential.secret,'FIXTURE-APPLE-USER-TOKEN');release=resolve;started();});
+ const pending=f.call('/api/apple/replay','GET',cookie);await began;
+ const other=await f.call('/api/connections'),otherCookie=other.headers.get('set-cookie').split(';')[0];
+ assert.equal((await f.call('/api/apple/replay','GET',otherCookie)).status,401);
+ await f.call('/api/connections/apple','DELETE',cookie);release({summaries:[]});
+ assert.equal((await pending).status,409);
+});

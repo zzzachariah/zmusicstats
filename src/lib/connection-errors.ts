@@ -29,6 +29,7 @@ const messages: Record<string, [string,string]> = {
   APPLE_BROWSER_UNSUPPORTED: ["当前浏览器无法打开 Apple 授权，请用 Safari 或 Chrome 再试。", "This browser cannot open Apple authorization. Try Safari or Chrome."],
   APPLE_AUTH_INVALID_RESPONSE: ["Apple 返回的账号资料不完整，尚未保存连接，请重新授权。", "Apple returned incomplete account data. The connection was not saved; authorize again."],
   APPLE_REPORT_INVALID: ["Apple 未返回可读取的歌曲结果，请重新读取或检查账号授权。", "Apple did not return a readable track result. Retry or check account authorization."],
+  APPLE_REPLAY_INVALID: ["Apple Replay 未返回可确认的年度排行，暂不计入报告。", "Apple Replay did not return a verifiable annual ranking. It is not included in the report."],
   APPLE_SDK_TIMEOUT: ["Apple Music 登录组件加载超时，请检查网络后重试。", "Apple Music sign-in timed out while loading. Check the connection and retry."],
   APPLE_SDK_FAILED: ["Apple Music 登录组件加载失败，请检查网络或浏览器限制。", "Apple Music sign-in could not load. Check your network or browser restrictions."],
   APPLE_AUTH_CANCELLED: ["Apple Music 授权已取消，可以重新开始。", "Apple Music authorization was cancelled. You can try again."],

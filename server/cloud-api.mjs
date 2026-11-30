@@ -148,6 +148,11 @@ export function createCloudApi({ env = process.env, store, adapters, artwork, wa
         return reply({ provider, state: result.state, ...(result.account ? { account: publicAccount(result.account) } : {}) });
       }
       if (url.pathname === "/api/auth/apple/config" && method === "GET") { await limit(`${id}:apple-config`, 12); return reply(await adapters.appleConfig()); }
+      if (url.pathname === "/api/apple/replay" && method === "GET") {
+        const auth = connection("apple"); await limit(`${id}:apple-replay`, 10);
+        const result = await adapters.appleReplay(auth.credential);
+        await stillCurrent("apple"); return reply(result);
+      }
       if (url.pathname === "/api/auth/apple/token" && method === "POST") {
         await limit(`${id}:apple-auth`, 5); const { musicUserToken } = await body(request, 24576);
         const result = await adapters.connectApple(musicUserToken);

@@ -340,6 +340,15 @@ export function createApiServer(config = configFromEnv(), dependencies = {}) {
         rateLimit(session, "apple-config", 10);
         return json(res, 200, await adapters.appleConfig());
       }
+      if (url.pathname === "/api/apple/replay" && req.method === "GET") {
+        const connection = session.connections.apple;
+        if (!connection) throw new ApiError(401, "NOT_CONNECTED", "请先连接 Apple Music。");
+        rateLimit(session, "apple-replay", 10);
+        const version = session.version;
+        const result = await adapters.appleReplay(connection.credential);
+        if (session.version !== version) throw new ApiError(409, "CONNECTION_CHANGED", "账号连接已改变，请重新读取。");
+        return json(res, 200, result);
+      }
       if (url.pathname === "/api/auth/apple/token" && req.method === "POST") {
         if (!adapters.configured.apple)
           throw new ApiError(

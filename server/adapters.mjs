@@ -139,6 +139,31 @@ export function parseAppleRecentTracks(payload) {
     });
 }
 
+export function parseAppleReplay(payload) {
+  if (!Array.isArray(payload?.data)) throw new ApiError(502, "APPLE_REPLAY_INVALID", "Apple Replay 数据格式无法确认。");
+  return payload.data.map(resource => {
+    const { year, period } = resource.attributes ?? {};
+    if (!Number.isInteger(year) || year < 2000 || year > 2100 || period !== "year")
+      throw new ApiError(502, "APPLE_REPLAY_INVALID", "Apple Replay 未返回可确认的年度范围。");
+    const view = (name, relationship) => {
+      const value = resource.views?.[name];
+      if (!value) return { items: [], returned: 0, hasMore: false };
+      if (!Array.isArray(value.data)) throw new ApiError(502, "APPLE_REPLAY_INVALID", "Apple Replay 排行格式无法确认。");
+      const entries = value.data.slice(0, 200);
+      const items = entries.flatMap((entry, index) => {
+        const related = entry.relationships?.[relationship]?.data;
+        const item = Array.isArray(related) ? related[0] : undefined;
+        if (!item?.id || !item.attributes?.name) return [];
+        const attributes = item.attributes;
+        return [{ id: text(item.id), rank: index + 1, title: text(attributes.name), artist: text(attributes.artistName),
+          ...(safeArtworkUrl(attributes.artwork?.url) ? { artworkUrl: safeArtworkUrl(attributes.artwork.url) } : {}) }];
+      });
+      return { items, returned: value.data.length, hasMore: !!value.next || value.data.length > 200 };
+    };
+    return { year, period, songs: view("top-songs", "song"), artists: view("top-artists", "artist"), albums: view("top-albums", "album") };
+  });
+}
+
 // Explicit deployment mapping only. Do not guess that arbitrary "time" fields mean seconds.
 export function configuredNeteaseDuration(payload, path, unit) {
   if (!path || !["seconds", "milliseconds", "minutes"].includes(unit))
@@ -502,6 +527,13 @@ export function createAdapters(config, fetchImpl = fetch) {
         credential: { kind: "musickit", secret: musicUserToken },
         account: { nickname: "Apple Music 账号" },
       };
+    },
+    async appleReplay(credential) {
+      const payload = await apple("/v1/me/music-summaries", credential.secret, {
+        "filter[year]": "latest", views: "top-songs,top-artists,top-albums",
+        "include[song-period-summaries]": "song", "include[artist-period-summaries]": "artist", "include[album-period-summaries]": "album",
+      });
+      return { summaries: parseAppleReplay(payload), fetchedAt: new Date().toISOString() };
     },
     async cancelQr(provider, key) {
       if (provider === "qq" && key) await qq("/login/qr/cancel", { key });
